@@ -33,7 +33,7 @@ export interface WorkspaceData {
         hittad_i_mejl: number
         sjalvforklarande: number
         inlard_regel: number
-        behover_mattias: number
+        behover_beslut: number
         tvetydig: number
         fel_bolag: number
         uppskjuten: number
@@ -116,8 +116,8 @@ export function deriveTillBolag(tillBolagChoice: string | undefined, externalBol
 
 /**
  * A `reglerar_skuld` answer must debit a BAS class 2 (liability) account,
- * never a cost account: the cost was booked once already, when the debt was
- *. Applies to both the suggested account and one typed by hand,
+ * never a cost account: the cost was booked once already, when the debt was.
+ * Applies to both the suggested account and one typed by hand,
  * so the server-side restriction (contract.ts's `liabilityAccountSchema`)
  * cannot be the only thing standing between a free-text field and a
  * duplicated cost.

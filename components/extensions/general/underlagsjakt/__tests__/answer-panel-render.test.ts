@@ -11,7 +11,7 @@ import { PostAnswerPanel } from '../PostAnswerPanel'
 function renderPanel(locale: 'sv' | 'en', account: string | null = null) {
   const post: Post = {
     ...fixture.sammanstallningar[0].posts[0],
-    kategori: 'behover_mattias',
+    kategori: 'behover_beslut',
     forslag: { kategori: 'bankavgift', bas_konto: account, momstyp: null, varfor: '' },
   }
   return renderToStaticMarkup(

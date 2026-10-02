@@ -37,10 +37,10 @@ function entry(over: Partial<CandidateEntry> = {}): CandidateEntry {
 }
 
 describe('foldForMatch / containsTerm', () => {
-  it('treats Åkerbo and Akerbo as the same name', () => {
-    expect(foldForMatch('ÅKERBO AB')).toBe('akerbo ab')
-    expect(containsTerm('Hyra Akerbo jan', 'Åkerbo')).toBe(true)
-    expect(containsTerm('Hyra Åkerbo jan', 'akerbo')).toBe(true)
+  it('treats Exempelgården and Exempelgarden as the same name', () => {
+    expect(foldForMatch('EXEMPELGÅRDEN AB')).toBe('exempelgarden ab')
+    expect(containsTerm('Hyra Exempelgarden jan', 'Exempelgården')).toBe(true)
+    expect(containsTerm('Hyra Exempelgården jan', 'exempelgarden')).toBe(true)
   })
 
   it('never matches an empty term or empty text', () => {
@@ -61,16 +61,16 @@ describe('containsAccountIdentifier', () => {
 
 describe('matchEntryText', () => {
   it('reports the axis, term and field of each hit', () => {
-    const e = entry({ description: 'Hyra Åkerbo', lines: [
+    const e = entry({ description: 'Hyra Exempelgården', lines: [
       { account_number: '3010', debit_amount: 0, credit_amount: 1, line_description: 'Mollen 4' },
     ] })
     const matches = matchEntryText(e, {
       ...noTerms,
-      text: ['akerbo'],
+      text: ['exempelgarden'],
       properties: ['Mollen 4'],
     })
     expect(matches).toEqual([
-      { axis: 'text', term: 'akerbo', via: 'verifikattext' },
+      { axis: 'text', term: 'exempelgarden', via: 'verifikattext' },
       { axis: 'property', term: 'Mollen 4', via: 'rad 1' },
     ])
   })
@@ -78,9 +78,9 @@ describe('matchEntryText', () => {
 
 describe('buildCandidates', () => {
   it('drops entries without any match and rounds the amount to öre', () => {
-    const hit = entry({ id: 'a', description: 'Åkerbo hyra' })
+    const hit = entry({ id: 'a', description: 'Exempelgården hyra' })
     const miss = entry({ id: 'b', description: 'Kontorsmaterial' })
-    const result = buildCandidates([hit, miss], [], { ...noTerms, text: ['Åkerbo'] })
+    const result = buildCandidates([hit, miss], [], { ...noTerms, text: ['Exempelgården'] })
     expect(result.map((c) => c.entry.id)).toEqual(['a'])
     expect(result[0].amount).toBe(1000.3)
   })
@@ -107,23 +107,23 @@ describe('buildCandidates', () => {
 
 describe('renderProposal', () => {
   it('states that nothing is moved and gives every row an unanswered ja / nej', () => {
-    const cands = buildCandidates([entry({ description: 'Åkerbo | hyra' })], [], {
+    const cands = buildCandidates([entry({ description: 'Exempelgården | hyra' })], [], {
       ...noTerms,
-      text: ['Åkerbo'],
+      text: ['Exempelgården'],
     })
-    const md = renderProposal(cands, 'Åkerbo AB')
+    const md = renderProposal(cands, 'Exempelgården AB')
     expect(md).toContain('Ingenting är flyttat')
     expect(md).toContain('Exempel Fastigheter')
     expect(md).toContain('A12')
     expect(md).toContain('2025-03-01')
     expect(md).toContain('ja / nej')
     // A pipe in the verifikattext must not break the table.
-    expect(md).toContain('Åkerbo / hyra')
+    expect(md).toContain('Exempelgården / hyra')
     expect(md).toContain('Totalt 1 kandidater.')
   })
 
   it('says so when there are no candidates', () => {
-    expect(renderProposal([], 'Åkerbo AB')).toContain('Inga kandidater hittades.')
+    expect(renderProposal([], 'Exempelgården AB')).toContain('Inga kandidater hittades.')
   })
 })
 
@@ -142,16 +142,16 @@ describe('findLinkedMatches', () => {
     const out = findLinkedMatches(
       {
         ...empty,
-        suppliers: [{ id: 's1', name: 'Fönsterputs Åkerbo AB' }],
+        suppliers: [{ id: 's1', name: 'Fönsterputs Exempelgården AB' }],
         supplierInvoices: [
           { id: 'si1', supplier_id: 's1', registration_journal_entry_id: 'r', payment_journal_entry_id: 'p' },
         ],
         entrySources: [{ id: 'x', source_type: 'supplier_invoice', source_id: 'si1' }],
       },
-      { ...noTerms, counterparties: ['akerbo'] },
+      { ...noTerms, counterparties: ['exempelgarden'] },
     )
     expect(out.map((m) => m.entryId).sort()).toEqual(['p', 'r', 'x'])
-    expect(out[0].via).toBe('leverantör Fönsterputs Åkerbo AB')
+    expect(out[0].via).toBe('leverantör Fönsterputs Exempelgården AB')
   })
 
   it('links a tenant customer through the entry booked from its invoice', () => {
@@ -180,15 +180,15 @@ describe('findLinkedMatches', () => {
         ],
         transactions: [
           { journal_entry_id: 'e1', cash_account_id: 'k1', description: null, original_description: null, merchant_name: null },
-          { journal_entry_id: 'e2', cash_account_id: 'k2', description: 'Hyra Akerbo', original_description: null, merchant_name: null },
-          { journal_entry_id: null, cash_account_id: 'k1', description: 'Akerbo', original_description: null, merchant_name: null },
+          { journal_entry_id: 'e2', cash_account_id: 'k2', description: 'Hyra Exempelgarden', original_description: null, merchant_name: null },
+          { journal_entry_id: null, cash_account_id: 'k1', description: 'Exempelgarden', original_description: null, merchant_name: null },
         ],
       },
-      { ...noTerms, text: ['Åkerbo'], bankAccounts: ['SE45 5000 0000 0583 9825 7466'] },
+      { ...noTerms, text: ['Exempelgården'], bankAccounts: ['SE45 5000 0000 0583 9825 7466'] },
     )
     expect(out).toEqual([
       { entryId: 'e1', axis: 'bank_account', term: 'SE45 5000 0000 0583 9825 7466', via: 'bankkonto Konto A' },
-      { entryId: 'e2', axis: 'text', term: 'Åkerbo', via: 'banktransaktion' },
+      { entryId: 'e2', axis: 'text', term: 'Exempelgården', via: 'banktransaktion' },
     ])
   })
 })

@@ -8,7 +8,7 @@
  * allowlist, the same size cap and the same dedupe-by-hash, because they
  * write into the same archive under the same retention rules; a second copy
  * of this validation is exactly how the two drifted apart once already
- * (this change review round 1: one route said "innehål", the other "innehåll").
+ * (an earlier review round: one route said "innehål", the other "innehåll").
  * One function, two callers.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'

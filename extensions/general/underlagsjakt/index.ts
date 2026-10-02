@@ -220,7 +220,7 @@ export const underlagsjaktApiRoutes: ApiRouteDefinition[] = [
    * session and bertil has none; the handler authenticates the call itself
    * with the delivery token and resolves the company from the server's
    * configuration (see lib/leverans.ts). The URL is the one bertil already
-   * posts to (bertil#183), which is why the human file upload moved to
+   * posts to, which is why the human file upload moved to
    * /export/fil rather than this path keeping both callers.
    */
   {
@@ -553,8 +553,8 @@ export const underlagsjaktApiRoutes: ApiRouteDefinition[] = [
   /**
    * "I will deliver the documents myself, for every payment from this motpart."
    * Records one `levererar_sjalv` answer per affected post, so acknowledgement
-   * stays per transaction and no document is ever bound to several payments
-   *. The affected posts are derived here with `bulkTargets`, the
+   * stays per transaction and no document is ever bound to several payments.
+   * The affected posts are derived here with `bulkTargets`, the
    * same function the browser counts with; the browser only promises how many
    * (`bekrafta_antal`), and a different count is refused with 409 COUNT_CHANGED.
    */
