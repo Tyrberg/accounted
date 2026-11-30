@@ -108,7 +108,7 @@ export default async function DashboardLayout({
     // sidebar width is right on first paint, plus the hide-assistant-FAB
     // preference (Inställningar → Assistenten).
     supabase.from('user_preferences').select('ui_state, hide_assistant_fab').eq('user_id', user.id).maybeSingle(),
-    supabase.from('company_members').select('company_id, role, companies:company_id(id, name, org_number, entity_type, accounting_framework, created_by, team_id, archived_at, created_at, updated_at)').eq('user_id', user.id),
+    supabase.from('company_members').select('company_id, role, companies:company_id(id, name, org_number, entity_type, accounting_framework, created_by, team_id, archived_at, ledger_currency, created_at, updated_at)').eq('user_id', user.id),
   ])
 
   const pathname = headerStore.get('x-pathname') ?? ''
