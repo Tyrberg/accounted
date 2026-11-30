@@ -78,6 +78,13 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
   return { ...actual, hasCapability: vi.fn() }
 })
 
+// The Swedish-law module gate reads the ledger currency (SEK here); the
+// USD behaviour is covered in ledger-currency-gate.test.ts.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
+
 import { handleMcpRequest } from '../server'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 

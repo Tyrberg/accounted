@@ -753,3 +753,9 @@ describe('POST /salary-runs/:id/generate-agi', () => {
     expect(body.error.details.missing_fields).toContain('contactPhone')
   })
 })
+
+// The v1 wrapper's ledger currency gate is one extra read (SEK here): the
+// wrapper's stubbed service client answers one query shape, so the gate is stubbed.
+vi.mock('@/lib/api/v1/ledger-currency-gate', () => ({
+  checkSwedishLawModuleGate: vi.fn().mockResolvedValue({ outcome: 'allowed' }),
+}))

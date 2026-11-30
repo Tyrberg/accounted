@@ -36,6 +36,8 @@
  *   })
  */
 
+import { checkSwedishLawModuleGate } from './ledger-currency-gate'
+import { swedishLawRefusalMessage, SWEDISH_LAW_REFUSAL_CODE } from '@/lib/currency/swedish-law-modules'
 import { type SupabaseClient } from '@supabase/supabase-js'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { NextResponse } from 'next/server'
@@ -460,6 +462,29 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
               required_scope: requiredScope,
               message:
                 'This company membership is read-only (viewer): write requests are refused. Ask a company owner or admin to change the role.',
+            },
+          })
+        }
+
+        // Swedish-law modules (VAT, invoicing, payroll, Skatteverket, ...) are
+        // off for a company that keeps its books in another currency than SEK.
+        // The ledger currency is read strictly: an unreadable row refuses the
+        // call instead of letting a USD ledger through as SEK.
+        const moduleGate = await checkSwedishLawModuleGate(supabase, companyId, path)
+        if (moduleGate.outcome === 'unreadable') {
+          userLog.error('failed to read the ledger currency', moduleGate.error as Error)
+          return await v1ErrorResponseFromCode('INTERNAL_ERROR', userLog, { requestId })
+        }
+        if (moduleGate.outcome === 'refused') {
+          return await v1ErrorResponseFromCode('FORBIDDEN', userLog, {
+            requestId,
+            status: 403,
+            reason: 'module_unsupported_for_ledger_currency',
+            details: {
+              code: SWEDISH_LAW_REFUSAL_CODE,
+              companyId,
+              ledger_currency: moduleGate.ledgerCurrency,
+              message: swedishLawRefusalMessage(moduleGate.ledgerCurrency),
             },
           })
         }
