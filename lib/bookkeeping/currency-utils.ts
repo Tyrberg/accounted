@@ -109,3 +109,18 @@ export function buildCurrencyMetadata(
     ...(exchangeRate != null && exchangeRate > 0 ? { exchange_rate: exchangeRate } : {}),
   }
 }
+
+/**
+ * Whether `currency` is the ledger currency (kronor unless the company keeps
+ * its books in another currency, companies.ledger_currency; unset means the
+ * ledger currency). Code that only needs "is this invoice foreign?" asks here,
+ * so the answer follows the company's setting instead of a 'SEK' literal at
+ * each call site. `ledgerCurrency` defaults to SEK: the Swedish-law flows
+ * (invoicing, payments, VAT) only run on kronor ledgers.
+ */
+export function isLedgerCurrency(
+  currency: string | null | undefined,
+  ledgerCurrency: string = 'SEK',
+): boolean {
+  return !currency || currency === ledgerCurrency
+}
