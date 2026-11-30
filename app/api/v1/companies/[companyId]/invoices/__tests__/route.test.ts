@@ -1303,3 +1303,9 @@ describe('PATCH /api/v1/companies/:companyId/invoices/:id', () => {
     expect(body.error.code).toBe('VALIDATION_ERROR')
   })
 })
+
+// The v1 wrapper's ledger currency gate is one extra read (SEK here): the
+// wrapper's stubbed service client answers one query shape, so the gate is stubbed.
+vi.mock('@/lib/api/v1/ledger-currency-gate', () => ({
+  checkSwedishLawModuleGate: vi.fn().mockResolvedValue({ outcome: 'allowed' }),
+}))

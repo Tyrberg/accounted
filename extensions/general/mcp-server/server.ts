@@ -310,7 +310,8 @@ import { createExtensionContext } from '@/lib/extensions/context-factory'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getUserCompanies } from '@/lib/company/context'
-import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
+import { getLedgerCurrency, isKronaLedger } from '@/lib/currency/ledger-currency'
+import { isSwedishLawMcpTool, swedishLawRefusalMessage, SWEDISH_LAW_REFUSAL_CODE } from '@/lib/currency/swedish-law-modules'
 // ensureInitialized() is called by the extension router (ext/[...path]/route.ts)
 // which dispatches to this handler: no duplicate call needed here.
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, Invoice, Currency, CompanySettings, Customer, InvoiceItem, PendingOperation, VatPeriodType, VatDeclarationRutor, VatRevenueAccountWithoutRuta, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
@@ -22264,6 +22265,38 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
             isError: true,
           }))
         )
+      }
+
+      // Swedish-law modules (VAT, invoicing, payroll, Skatteverket, ...) are off
+      // for a company that keeps its books in another currency than SEK. Strict
+      // read: an unreadable row refuses the call, it never passes as SEK.
+      if (effectiveCompanyId && isSwedishLawMcpTool(toolName)) {
+        let ledgerCurrency: string | null = null
+        let readFailed = false
+        try {
+          ledgerCurrency = await getLedgerCurrency(supabase, effectiveCompanyId)
+        } catch {
+          readFailed = true
+        }
+        if (readFailed || (ledgerCurrency !== null && !isKronaLedger(ledgerCurrency))) {
+          const refusal = {
+            error: {
+              code: SWEDISH_LAW_REFUSAL_CODE,
+              message_en: readFailed
+                ? 'Could not read the company ledger currency, so this Swedish-law tool is refused. Try again.'
+                : swedishLawRefusalMessage(ledgerCurrency ?? 'unknown'),
+              message_sv: readFailed
+                ? 'Bolagets bokföringsvaluta kunde inte läsas, så det här verktyget nekas. Försök igen.'
+                : `Funktionen följer svensk lag och kräver ett bolag som för sin bokföring i SEK; bolagets bokföringsvaluta är ${ledgerCurrency}.`,
+            },
+          }
+          return NextResponse.json(
+            jsonRpc(id ?? null, decorate({
+              content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(refusal, toolNamespace), null, 2) }],
+              isError: true,
+            }))
+          )
+        }
       }
 
       // Test-mode API keys are simulation-only. Mirror the v1 REST guard

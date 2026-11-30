@@ -600,3 +600,9 @@ describe('DELETE /api/v1/companies/:companyId/salary-runs/:id', () => {
     expect(body.error.details.reason).toBe('fk_non_null_or_status_race')
   })
 })
+
+// The v1 wrapper's ledger currency gate is one extra read (SEK here): the
+// wrapper's stubbed service client answers one query shape, so the gate is stubbed.
+vi.mock('@/lib/api/v1/ledger-currency-gate', () => ({
+  checkSwedishLawModuleGate: vi.fn().mockResolvedValue({ outcome: 'allowed' }),
+}))
