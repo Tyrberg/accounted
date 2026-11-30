@@ -100,3 +100,13 @@ export async function getLedgerCurrencyForDisplay(supabase: SupabaseClient, comp
     return DEFAULT_LEDGER_CURRENCY
   }
 }
+
+/**
+ * The line a printed report carries so bare numbers are not read as kronor:
+ * "Belopp i USD" for another currency, null for kronor (a SEK report is
+ * unchanged: the convention there is understood).
+ */
+export function ledgerAmountsNote(ledgerCurrency: string | null | undefined): string | null {
+  const code = normalizeLedgerCurrency(ledgerCurrency)
+  return code === DEFAULT_LEDGER_CURRENCY ? null : `Belopp i ${code}`
+}

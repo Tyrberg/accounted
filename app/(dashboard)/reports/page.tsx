@@ -81,6 +81,7 @@ export default function ReportsPage() {
           <ReportLibrary
             entityType={company?.entity_type}
             dimensionsEnabled={settings?.dimensions_enabled === true}
+          ledgerCurrency={company?.ledger_currency}
             openedAt={openedAt}
             onOpen={openReport}
           />

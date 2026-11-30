@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { NextResponse } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
@@ -64,6 +65,8 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
       )
     }
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const pdfBuffer = await renderToBuffer(
       FinancialStatementPDF({
         title: 'Balansräkning',
@@ -71,6 +74,7 @@ export const GET = withRouteContext('report.balance_sheet.pdf', async (request, 
         period: report.period,
         company: companyRow as CompanySettings,
         generatedAt: new Date().toISOString(),
+      ledgerCurrency,
       })
     )
 

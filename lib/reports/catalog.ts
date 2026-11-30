@@ -1,4 +1,5 @@
 import type { EntityType } from '@/types'
+import { isKronaLedger } from '@/lib/currency/ledger-currency'
 
 /**
  * Single source of truth for the reports surface.
@@ -46,6 +47,11 @@ export interface ReportDescriptor {
   entityType?: EntityType
   /** When true, only shown if the company has employees. */
   needsEmployees?: boolean
+  /**
+   * Swedish-law report (VAT, INK2, NE, årsredovisning ...): hidden, and its
+   * page a 404, for a company whose ledger is not kept in SEK.
+   */
+  swedishLaw?: boolean
   params: ReportParams
   /** On-page export formats handled by the focused view's export menu. */
   exports?: ReportExportFormat[]
@@ -194,6 +200,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
   },
   {
     slug: 'arsredovisning',
+    swedishLaw: true,
     labelKey: 'name_arsredovisning',
     descKey: 'desc_arsredovisning',
     category: 'year_end',
@@ -205,6 +212,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
   // --- Skatt & moms (tax & VAT) ---
   {
     slug: 'vat-declaration',
+    swedishLaw: true,
     labelKey: 'name_vat_declaration',
     descKey: 'desc_vat_declaration',
     category: 'tax_vat',
@@ -216,6 +224,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
   },
   {
     slug: 'periodisk-sammanstallning',
+    swedishLaw: true,
     labelKey: 'name_periodisk_sammanstallning',
     descKey: 'desc_periodisk_sammanstallning',
     category: 'tax_vat',
@@ -223,6 +232,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
   },
   {
     slug: 'ne-declaration',
+    swedishLaw: true,
     labelKey: 'name_ne_declaration',
     descKey: 'desc_ne_declaration',
     category: 'tax_vat',
@@ -231,6 +241,7 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
   },
   {
     slug: 'ink2-declaration',
+    swedishLaw: true,
     labelKey: 'name_ink2_declaration',
     descKey: 'desc_ink2_declaration',
     category: 'tax_vat',
@@ -354,6 +365,14 @@ export const DIMENSION_FILTER_SLUGS: ReadonlySet<string> = new Set(
   REPORT_CATALOG.filter((r) => r.dimensions).map((r) => r.slug),
 )
 
+/** Whether a report is Swedish law only and so not offered on a ledger kept in another currency. */
+export function reportUnavailableForLedger(
+  report: ReportDescriptor,
+  ledgerCurrency: string | null | undefined,
+): boolean {
+  return report.swedishLaw === true && !isKronaLedger(ledgerCurrency)
+}
+
 export function getReport(slug: string): ReportDescriptor | undefined {
   return REPORT_CATALOG.find((r) => r.slug === slug)
 }
@@ -363,7 +382,9 @@ function isVisible(
   entityType?: EntityType,
   hasEmployees?: boolean,
   dimensionsEnabled?: boolean,
+  ledgerCurrency?: string | null,
 ): boolean {
+  if (r.swedishLaw && !isKronaLedger(ledgerCurrency)) return false
   if (r.entityType && r.entityType !== entityType) return false
   if (r.needsEmployees && !hasEmployees) return false
   if (r.needsDimensions && !dimensionsEnabled) return false
@@ -381,12 +402,13 @@ export function getLibrarySections(
   entityType?: EntityType,
   hasEmployees?: boolean,
   dimensionsEnabled?: boolean,
+  ledgerCurrency?: string | null,
 ): ReportSection[] {
   return LIBRARY_CATEGORIES.map((category) => ({
     category,
     labelKey: CATEGORY_LABEL_KEY[category],
     items: REPORT_CATALOG.filter(
-      (r) => r.category === category && isVisible(r, entityType, hasEmployees, dimensionsEnabled),
+      (r) => r.category === category && isVisible(r, entityType, hasEmployees, dimensionsEnabled, ledgerCurrency),
     ),
   })).filter((s) => s.items.length > 0)
 }

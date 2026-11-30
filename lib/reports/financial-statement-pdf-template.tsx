@@ -6,6 +6,7 @@ import {
   StyleSheet,
 } from '@react-pdf/renderer'
 import { formatDateSv, pdfAmount } from '@/lib/pdf/number-text'
+import { ledgerAmountsNote } from '@/lib/currency/ledger-currency'
 import { formatOrgNumber } from '@/lib/utils'
 import type { CompanySettings } from '@/types'
 
@@ -237,6 +238,8 @@ interface FinancialStatementPDFProps {
   period: { start: string; end: string }
   company: CompanySettings
   generatedAt: string
+  /** companies.ledger_currency; a non-SEK ledger gets a "Belopp i USD" line under the period. */
+  ledgerCurrency?: string | null
 }
 
 export function FinancialStatementPDF({
@@ -246,7 +249,9 @@ export function FinancialStatementPDF({
   period,
   company,
   generatedAt,
+  ledgerCurrency,
 }: FinancialStatementPDFProps) {
+  const amountsNote = ledgerAmountsNote(ledgerCurrency)
   const companyDisplayName = company.company_name || ''
   const periodLabel = period.start && period.end
     ? `${formatDateSv(period.start)}: ${formatDateSv(period.end)}`
@@ -264,6 +269,7 @@ export function FinancialStatementPDF({
             {periodLabel && (
               <Text style={styles.period}>Period: {periodLabel}</Text>
             )}
+            {amountsNote && <Text style={styles.period}>{amountsNote}</Text>}
           </View>
           <View style={styles.companyInfo}>
             {company.company_name && (

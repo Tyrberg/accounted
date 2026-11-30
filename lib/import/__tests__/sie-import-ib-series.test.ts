@@ -542,3 +542,11 @@ describe('executeSIEImport: orphan-IB guard (issue #1882)', () => {
     expect(result.success).toBe(true)
   })
 })
+
+// executeSIEImport reads the company's ledger currency once (SEK here): the
+// queued mock responses are positional, so the loader is stubbed instead of
+// taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))

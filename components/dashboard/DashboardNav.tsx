@@ -1,5 +1,6 @@
 'use client'
 
+import { isKronaLedger } from '@/lib/currency/ledger-currency'
 import { useEffect, useState, useRef } from 'react'
 import { NavLink } from './NavLink'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -211,6 +212,10 @@ interface NavItem {
   // Byrå cockpit surfaces (WL-14): visible only to byrå team members
   // (teams.kind = 'byra'). The /clients page + API enforce server-side.
   byraOnly?: boolean
+  // Swedish-law surfaces (moms, invoicing, payroll, Skatteverket, deadlines,
+  // INK2/NE, årsredovisning): hidden for a company whose ledger is kept in
+  // another currency than SEK. The v1 API and MCP refuse them at call time.
+  swedishLaw?: boolean
   hidden?: boolean
   comingSoon?: boolean
   devBadge?: boolean
@@ -237,18 +242,18 @@ const navItems: NavItem[] = [
   { href: '/pending', labelKey: 'review', icon: ClipboardCheck, group: 'arbeta' },
   // Kundorder: opt-in via the bookkeeping settings toggle (UI gate only).
   { href: '/sales-orders', labelKey: 'sales_orders', icon: ClipboardList, group: 'arbeta', requiresSalesOrders: true },
-  { href: '/invoices', labelKey: 'invoices', icon: ReceiptText, group: 'arbeta' },
+  { href: '/invoices', labelKey: 'invoices', icon: ReceiptText, group: 'arbeta', swedishLaw: true },
   // Webshop orders: visible only for companies that actually have a webshop
   // hooked up (active WooCommerce/Shopify connection or existing order rows).
   // Deliberately NOT capability-gated: a company whose entitlement lapsed
   // must still reach its already-imported orders (accounting underlag).
   { href: '/orders', labelKey: 'webshop_orders', icon: ShoppingCart, group: 'arbeta', requiresWebshop: true, betaBadge: true },
-  { href: '/supplier-invoices', labelKey: 'supplier_invoices', icon: Wallet, group: 'arbeta' },
-  { href: '/salary', labelKey: 'salary', icon: HandCoins, group: 'arbeta', employerOnly: true },
+  { href: '/supplier-invoices', labelKey: 'supplier_invoices', icon: Wallet, group: 'arbeta', swedishLaw: true },
+  { href: '/salary', labelKey: 'salary', icon: HandCoins, group: 'arbeta', employerOnly: true, swedishLaw: true },
   // Körjournal: hidden by default (most companies have no car); shows when
   // the settings toggle is on or trips already exist (hybrid gate, same
   // "data stays reachable" reasoning as the Order row above).
-  { href: '/mileage', labelKey: 'mileage', icon: Car, group: 'arbeta', requiresMileage: true },
+  { href: '/mileage', labelKey: 'mileage', icon: Car, group: 'arbeta', requiresMileage: true, swedishLaw: true },
   // Analys: read the numbers.
   { href: '/kpi', labelKey: 'kpi', icon: TrendingUp, group: 'analys' },
   { href: '/reports', labelKey: 'reports', icon: BarChart3, group: 'analys' },
@@ -258,7 +263,7 @@ const navItems: NavItem[] = [
   { href: '/customers', labelKey: 'customers', icon: Users, group: 'data', fold: 'register' },
   { href: '/suppliers', labelKey: 'suppliers', icon: Truck, group: 'data', fold: 'register' },
   { href: '/articles', labelKey: 'articles', icon: Tag, group: 'data', fold: 'register' },
-  { href: '/salary/employees', labelKey: 'employees', icon: Users, group: 'data', fold: 'register', employerOnly: true },
+  { href: '/salary/employees', labelKey: 'employees', icon: Users, group: 'data', fold: 'register', employerOnly: true, swedishLaw: true },
   { href: '/assets', labelKey: 'assets', icon: Package, group: 'data', fold: 'register' },
   { href: '/chart-of-accounts', labelKey: 'chart_of_accounts', icon: ListTree, group: 'data', fold: 'register' },
   { href: '/dimensions', labelKey: 'dimensions', icon: Tags, group: 'data', fold: 'register', requiresDimensions: true },
@@ -267,15 +272,15 @@ const navItems: NavItem[] = [
   // (periodiseringar → årsbokslut → årsredovisning → inkomstdeklaration)
   // lives in the Bokslut fold in workflow order; the last two are
   // entity-gated because the surface only exists for one company form.
-  { href: '/reports/vat-declaration', labelKey: 'vat_declaration', icon: Percent, group: 'skatt' },
-  { href: '/skattekonto', labelKey: 'skattekonto', icon: Landmark, group: 'skatt' },
-  { href: '/deadlines', labelKey: 'deadlines', icon: CalendarClock, group: 'skatt' },
+  { href: '/reports/vat-declaration', labelKey: 'vat_declaration', icon: Percent, group: 'skatt', swedishLaw: true },
+  { href: '/skattekonto', labelKey: 'skattekonto', icon: Landmark, group: 'skatt', swedishLaw: true },
+  { href: '/deadlines', labelKey: 'deadlines', icon: CalendarClock, group: 'skatt', swedishLaw: true },
   { href: '/bookkeeping/periodiseringar', labelKey: 'periodiseringar', icon: CalendarRange, group: 'skatt', fold: 'bokslut' },
   { href: '/bookkeeping/year-end', labelKey: 'year_end', icon: FileCheck, group: 'skatt', fold: 'bokslut' },
   { href: '/reports/bokslutsbilagor', labelKey: 'bokslutsbilagor', icon: FolderArchive, group: 'skatt', fold: 'bokslut' },
-  { href: '/bookkeeping/year-end/arsredovisning', labelKey: 'annual_report', icon: ScrollText, group: 'skatt', fold: 'bokslut', entityOnly: 'aktiebolag' },
-  { href: '/reports/ink2-declaration', labelKey: 'income_declaration', icon: FileSpreadsheet, group: 'skatt', fold: 'bokslut', entityOnly: 'aktiebolag' },
-  { href: '/reports/ne-declaration', labelKey: 'income_declaration', icon: FileSpreadsheet, group: 'skatt', fold: 'bokslut', entityOnly: 'enskild_firma' },
+  { href: '/bookkeeping/year-end/arsredovisning', labelKey: 'annual_report', icon: ScrollText, group: 'skatt', fold: 'bokslut', entityOnly: 'aktiebolag', swedishLaw: true },
+  { href: '/reports/ink2-declaration', labelKey: 'income_declaration', icon: FileSpreadsheet, group: 'skatt', fold: 'bokslut', entityOnly: 'aktiebolag', swedishLaw: true },
+  { href: '/reports/ne-declaration', labelKey: 'income_declaration', icon: FileSpreadsheet, group: 'skatt', fold: 'bokslut', entityOnly: 'enskild_firma', swedishLaw: true },
 ]
 
 // Byrå cockpit sidebar (lean mode): while a byrå team member is on a
@@ -588,6 +593,7 @@ export default function DashboardNav({ companyName: _companyName, entityType, pa
 
   const filteredItems = (cockpitMode ? cockpitNavItems : navItems).filter(item => {
     if (item.hidden) return false
+    if (item.swedishLaw && !isKronaLedger(company?.ledger_currency)) return false
     if (hiddenNavHrefs.has(item.href)) return false
     // Payroll (employerOnly) is hidden until the company is an employer, an
     // aktiebolag, or any entity that has flagged pays_salaries. #782

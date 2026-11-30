@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { generateResultatrapport } from '@/lib/reports/resultatrapport'
@@ -116,6 +117,8 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
       })
     }
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const buffer = reportToWorkbook<FlatRow>([
       {
         name: 'Resultatrapport',
@@ -135,7 +138,7 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
           r.prior_period,
         ],
       },
-    ])
+    ], { ledgerCurrency })
 
     const filename = xlsxFilename(
       `resultatrapport${dimensionFilterFileSuffix(dimFilter.dimensions)}`,

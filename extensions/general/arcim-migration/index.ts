@@ -1048,7 +1048,7 @@ export const arcimMigrationExtension: Extension = {
           // (balance yearIndexes relative to ONE current year) that the
           // merged view deliberately does not preserve.
           const newestFile = parsedFiles[parsedFiles.length - 1]
-          const validation = validateSIEFile(newestFile.parsed, { ledgerCurrency: await getLedgerCurrency(supabase, ctx.companyId) })
+          const validation = validateSIEFile(newestFile.parsed, { ledgerCurrency: await getLedgerCurrency(supabase, companyId) })
 
           if (!validation.valid) {
             log.warn(

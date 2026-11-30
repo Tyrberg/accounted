@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { NextResponse } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
@@ -65,6 +66,8 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
 
     const { groups, summary } = buildIncomeStatementPdfModel(report)
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const pdfBuffer = await renderToBuffer(
       FinancialStatementPDF({
         // Partial-view disclosure in the document title (BFNAR 2013:2).
@@ -76,6 +79,7 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
         period: report.period,
         company: companyRow as CompanySettings,
         generatedAt: new Date().toISOString(),
+      ledgerCurrency,
       })
     )
 

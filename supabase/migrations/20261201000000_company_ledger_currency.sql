@@ -65,7 +65,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.companies_ledger_currency_locked_by_books() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.companies_ledger_currency_locked_by_books() FROM PUBLIC, anon, authenticated, service_role;
 
 COMMENT ON FUNCTION public.companies_ledger_currency_locked_by_books() IS
   'BEFORE UPDATE OF ledger_currency on companies: refuses a change once the company has a journal entry, an invoice or a supplier invoice, and a switch away from SEK for a company with an organisation number.';
@@ -107,7 +107,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.journal_entry_lines_default_ledger_currency() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.journal_entry_lines_default_ledger_currency() FROM PUBLIC, anon, authenticated, service_role;
 
 COMMENT ON FUNCTION public.journal_entry_lines_default_ledger_currency() IS
   'BEFORE INSERT on journal_entry_lines: a line without a foreign amount gets the company ledger currency as its label (SEK ledgers unchanged).';

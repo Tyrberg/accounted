@@ -4,7 +4,7 @@ import { CompanySetupSchema, planCompanySetup } from '../onboarding-input'
 const base = {
   name: 'Testbolaget AB',
   entity_type: 'aktiebolag' as const,
-  org_number: '5560000001',
+  org_number: '5566778899',
   vat_registered: true,
   moms_period: 'quarterly' as const,
   accounting_method: 'accrual' as const,
@@ -68,7 +68,7 @@ describe('CompanySetupSchema', () => {
         vat_registered: true,
         moms_period: 'quarterly',
         f_skatt: true,
-        org_number: '5560000001',
+        org_number: '5566778899',
       })
       expect(result.success).toBe(false)
       if (!result.success) {
@@ -170,9 +170,9 @@ describe('planCompanySetup', () => {
     expect(plan.input.settings).toMatchObject({
       entity_type: 'aktiebolag',
       company_name: 'Testbolaget AB',
-      org_number: '5560000001',
+      org_number: '5566778899',
       vat_registered: true,
-      vat_number: 'SE556000000101',
+      vat_number: 'SE556677889901',
       moms_period: 'quarterly',
       accounting_method: 'accrual',
       f_skatt: true,

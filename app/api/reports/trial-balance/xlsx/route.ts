@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -40,6 +41,8 @@ export const GET = withRouteContext('report.trial_balance.xlsx', async (request,
   try {
     const report = await generateTrialBalance(supabase, companyId, periodId, { closingEntry: 'include' })
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const buffer = reportToWorkbook<TrialBalanceRow>([
       {
         name: 'Saldobalans',
@@ -67,7 +70,7 @@ export const GET = withRouteContext('report.trial_balance.xlsx', async (request,
           r.closing_credit,
         ],
       },
-    ])
+    ], { ledgerCurrency })
 
     const filename = xlsxFilename('saldobalans', companyRow?.company_name ?? '', period.period_end)
     return new NextResponse(new Uint8Array(buffer), {

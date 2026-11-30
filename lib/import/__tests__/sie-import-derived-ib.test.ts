@@ -581,3 +581,11 @@ describe('executeSIEImport — untransferred prior-year results', () => {
     expect(result.details?.untransferredResults).toBeUndefined()
   })
 })
+
+// executeSIEImport reads the company's ledger currency once (SEK here): the
+// queued mock responses are positional, so the loader is stubbed instead of
+// taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
