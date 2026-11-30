@@ -14,6 +14,11 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { ParsedSIEFile, AccountMapping } from '../types'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
+
 vi.mock('../account-sync', () => ({
   syncMappedAccounts: vi.fn(),
 }))

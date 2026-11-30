@@ -310,6 +310,7 @@ import { createExtensionContext } from '@/lib/extensions/context-factory'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getUserCompanies } from '@/lib/company/context'
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 // ensureInitialized() is called by the extension router (ext/[...path]/route.ts)
 // which dispatches to this handler: no duplicate call needed here.
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, Invoice, Currency, CompanySettings, Customer, InvoiceItem, PendingOperation, VatPeriodType, VatDeclarationRutor, VatRevenueAccountWithoutRuta, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
@@ -3805,6 +3806,7 @@ export const tools: McpTool[] = [
         postal_code: { type: 'string' },
         city: { type: 'string' },
         team_id: { type: 'string', format: 'uuid' },
+        ledger_currency: { type: 'string', description: 'ISO 4217 code the books are kept in, default SEK. Another currency is for a company outside Sweden (then vat_registered and f_skatt false, no org_number); fixed at creation, never converted' },
         confirm: { type: 'boolean', description: 'true creates; omitted = preview' },
       },
       required: ['name', 'entity_type', 'vat_registered', 'f_skatt'],
@@ -3844,6 +3846,7 @@ export const tools: McpTool[] = [
         vat_number: (plan.input.settings.vat_number as string | null) ?? null,
         moms_period: parsed.data.vat_registered ? parsed.data.moms_period ?? null : null,
         accounting_method: plan.resolved.accountingMethod,
+        ledger_currency: plan.input.ledgerCurrency ?? 'SEK',
         // Present, never silent: the readback must name the defaulted method
         // so the user can override it before confirm. The cash default also
         // carries its eligibility condition (BFL 4 kap 4 §): the registry
@@ -18754,7 +18757,7 @@ export const tools: McpTool[] = [
         )
       }
 
-      const validation = validateSIEFile(parsed)
+      const validation = validateSIEFile(parsed, { ledgerCurrency: await getLedgerCurrency(supabase, companyId) })
 
       // Wrong-company tripwire: importing another company's bookkeeping is
       // the worst silent failure this flow can have. Digits-only comparison;
@@ -18898,7 +18901,7 @@ export const tools: McpTool[] = [
       } catch (e) {
         throw new Error(`SIE-filen kunde inte tolkas: ${e instanceof Error ? e.message : 'okänt fel'}`)
       }
-      const validation = validateSIEFile(parsed)
+      const validation = validateSIEFile(parsed, { ledgerCurrency: await getLedgerCurrency(supabase, companyId) })
       if (!validation.valid) {
         throw new Error(`SIE-filen är ogiltig och importeras inte: ${validation.errors.join('; ')}`)
       }

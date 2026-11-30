@@ -37,6 +37,7 @@ import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import type { ArcimProvider } from './types'
 import { ARCIM_PROVIDERS } from './types'
 import { parseSIEFile, validateSIEFile } from '@/lib/import/sie-parser'
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { mergeParsedSIEFiles } from '@/lib/import/sie-merge'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from '@/lib/import/sie-artifact-scan'
 import { suggestMappings, getMappingStats, isSystemAccount } from '@/lib/import/account-mapper'
@@ -1047,7 +1048,7 @@ export const arcimMigrationExtension: Extension = {
           // (balance yearIndexes relative to ONE current year) that the
           // merged view deliberately does not preserve.
           const newestFile = parsedFiles[parsedFiles.length - 1]
-          const validation = validateSIEFile(newestFile.parsed)
+          const validation = validateSIEFile(newestFile.parsed, { ledgerCurrency: await getLedgerCurrency(supabase, ctx.companyId) })
 
           if (!validation.valid) {
             log.warn(

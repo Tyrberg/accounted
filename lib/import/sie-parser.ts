@@ -11,6 +11,7 @@
  */
 
 import { monthsBetween } from '@/lib/bookkeeping/validate-period-duration'
+import { isKronaLedger, normalizeLedgerCurrency } from '@/lib/currency/ledger-currency'
 import type {
   SIEType,
   SIEEncoding,
@@ -1038,11 +1039,52 @@ export function getEffectiveOpeningBalances(parsed: ParsedSIEFile): {
 }
 
 /**
+ * The currency a SIE file names for its amounts: #VALUTA, upper-cased; SEK
+ * when absent or blank (SIE 4B: no #VALUTA means kronor).
+ */
+export function sieFileCurrency(header: Pick<SIEHeader, 'currency'>): string {
+  return header.currency.trim().toUpperCase().slice(0, 10) || 'SEK'
+}
+
+/**
+ * The refusal for a file kept in another currency than the company's ledger
+ * currency (companies.ledger_currency, SEK by default), or null.
+ *
+ * #VALUTA names the currency of every amount in the file (ISO 4217; absent
+ * means SEK, SIE 4B). The import never converts, so a USD file imported into a
+ * kronor ledger would post dollars as kronor, and an entry scaled by an
+ * exchange rate still balances: nothing later would catch it. The same holds
+ * the other way round: a file without #VALUTA is a SEK file, so a company that
+ * keeps its books in USD refuses it instead of reading its kronor as dollars.
+ * validateSIEFile (the preview) and executeSIEImport (every executor) both
+ * call this, so every door refuses before any write.
+ */
+export function sieCurrencyRefusal(
+  header: Pick<SIEHeader, 'currency'>,
+  ledgerCurrency: string = 'SEK',
+): string | null {
+  const currency = sieFileCurrency(header)
+  const ledger = normalizeLedgerCurrency(ledgerCurrency)
+  if (currency === ledger) return null
+  if (isKronaLedger(ledger)) {
+    return `SIE-filens belopp är i ${currency} (#VALUTA ${currency}). Bolagets bokföring förs i svenska kronor, och beloppen skulle bokföras som kronor utan omräkning, så filen importeras inte. Exportera bokföringen i SEK om källsystemet kan det.`
+  }
+  const named = isKronaLedger(currency) ? 'SEK (filen saknar #VALUTA eller anger SEK)' : `${currency} (#VALUTA ${currency})`
+  return `SIE-filens belopp är i ${named}, men bolagets bokföring förs i ${ledger}. Beloppen skulle bokföras som ${ledger} utan omräkning, så filen importeras inte. Exportera bokföringen i ${ledger} om källsystemet kan det.`
+}
+
+/**
  * Validate a parsed SIE file
  */
-export function validateSIEFile(parsed: ParsedSIEFile): ValidationResult {
+export function validateSIEFile(
+  parsed: ParsedSIEFile,
+  options: { ledgerCurrency?: string } = {},
+): ValidationResult {
   const errors: string[] = []
   const warnings: string[] = []
+
+  const currencyRefusal = sieCurrencyRefusal(parsed.header, options.ledgerCurrency)
+  if (currencyRefusal) errors.push(currencyRefusal)
 
   // Check #FLAGGA for already-imported files
   if (parsed.header.flagga === 1) {

@@ -3,6 +3,7 @@ import { createMockSupabase } from '@/tests/helpers'
 import {
   DEFAULT_LEDGER_CURRENCY,
   getLedgerCurrency,
+  getLedgerCurrencyForDisplay,
   isKronaLedger,
   isLedgerCurrencyCode,
   ledgerCurrencyExcelFormat,
@@ -52,9 +53,21 @@ describe('ledger currency', () => {
     expect(await getLedgerCurrency(supabase as never, 'company-1')).toBe('USD')
   })
 
-  it('test__getLedgerCurrency__when_the_row_cannot_be_read__then_sek', async () => {
+  it('test__getLedgerCurrency__when_the_row_cannot_be_read__then_throws', async () => {
     const { supabase, mockResult } = createMockSupabase()
     mockResult({ data: null, error: { message: 'boom' } })
-    expect(await getLedgerCurrency(supabase as never, 'company-1')).toBe('SEK')
+    await expect(getLedgerCurrency(supabase as never, 'company-1')).rejects.toThrow(/ledger currency/)
+  })
+
+  it('test__getLedgerCurrency__when_the_company_is_missing__then_throws', async () => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult({ data: null, error: null })
+    await expect(getLedgerCurrency(supabase as never, 'company-1')).rejects.toThrow(/not found/)
+  })
+
+  it('test__getLedgerCurrencyForDisplay__when_the_row_cannot_be_read__then_sek', async () => {
+    const { supabase, mockResult } = createMockSupabase()
+    mockResult({ data: null, error: { message: 'boom' } })
+    expect(await getLedgerCurrencyForDisplay(supabase as never, 'company-1')).toBe('SEK')
   })
 })

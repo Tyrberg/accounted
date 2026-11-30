@@ -20,6 +20,7 @@ import type {
 } from './types'
 import type { CreateJournalEntryLineInput } from '@/types'
 import { roundOre } from '@/lib/money'
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { mappingsToMap, getMappingStats } from './account-mapper'
 import { syncMappedAccounts } from './account-sync'
 import { defaultOpeningBalanceSeries } from './opening-balance-defaults'
@@ -29,6 +30,8 @@ import {
   isBalanceSheetAccount,
   OPENING_BALANCE_DESCRIPTION_RE,
   SHARE_CAPITAL_DESCRIPTION_RE,
+  sieFileCurrency,
+  sieCurrencyRefusal,
 } from './sie-parser'
 
 // Re-export from the parser (moved there to avoid an import cycle:
@@ -821,14 +824,14 @@ async function createOpeningBalanceEntry(
         account_number: '2099',
         debit_amount: 0,
         credit_amount: roundingAdjustment,
-        line_description: `Avrundningsdifferens vid SIE-import, ${roundingAdjustment} SEK`,
+        line_description: `Avrundningsdifferens vid SIE-import, ${roundingAdjustment} ${sieFileCurrency(parsed.header)}`,
       })
     } else {
       lines.push({
         account_number: '2099',
         debit_amount: Math.abs(roundingAdjustment),
         credit_amount: 0,
-        line_description: `Avrundningsdifferens vid SIE-import, ${roundingAdjustment} SEK`,
+        line_description: `Avrundningsdifferens vid SIE-import, ${roundingAdjustment} ${sieFileCurrency(parsed.header)}`,
       })
     }
   }
@@ -1413,6 +1416,10 @@ export async function importVouchers(
       account_id: accountIdMap.get(line.account_number) || null,
       debit_amount: line.debit_amount,
       credit_amount: line.credit_amount,
+      // Not the file's currency: journal_entry_lines.currency labels the SOURCE
+      // document, and every reader here treats anything but 'SEK' as a foreign
+      // amount needing an exchange rate. The ledger amounts are already in the
+      // company's ledger currency (a file in another currency is refused).
       currency: 'SEK',
       line_description: line.line_description,
       sort_order: lineIndex,
@@ -1612,7 +1619,7 @@ async function createMigrationAdjustmentEntry(
     deltaAccountCount++
 
     // Fix 4: Per-line text referencing what the adjustment concerns
-    const lineDesc = `Justering konto ${account}: delta ${delta} SEK från ${skippedDetails.length} exkl. verifikationer`
+    const lineDesc = `Justering konto ${account}: delta ${delta} ${sieFileCurrency(parsed.header)} från ${skippedDetails.length} exkl. verifikationer`
 
     if (delta > 0) {
       lines.push({
@@ -2074,6 +2081,15 @@ export async function executeSIEImport(
   const updateAccountNames = options.updateAccountNames ?? true
 
   try {
+    // The file's amounts must be in the company's ledger currency. The import
+    // never converts, so another currency would be posted under the wrong unit:
+    // refuse before any write. validateSIEFile (the preview) says the same.
+    const currencyRefusal = sieCurrencyRefusal(parsed.header, await getLedgerCurrency(supabase, companyId))
+    if (currencyRefusal) {
+      result.errors.push(currencyRefusal)
+      return result
+    }
+
     // Validate all accounts are mapped
     const unmapped = mappings.filter((m) => !m.targetAccount)
     if (unmapped.length > 0) {

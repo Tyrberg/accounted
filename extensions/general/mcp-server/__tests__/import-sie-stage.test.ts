@@ -288,3 +288,10 @@ describe('gnubok_import_sie: update_account_names staging', () => {
     expect((staged[0].params as Record<string, unknown>).opening_balance_series).toBeUndefined()
   })
 })
+
+// The company's ledger currency is one extra read (SEK here): the queued
+// mock responses are positional, so the loader is stubbed instead of taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
