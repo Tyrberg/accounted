@@ -4,6 +4,7 @@ import { normalizeVatNumber, isValidSwedishVatNumber, deriveSwedishVatNumber } f
 import { regenerateTaxDeadlinesForUser, toDeadlineSettings } from '@/lib/tax/deadline-generator'
 import type { CompanySettingsForDeadlines } from '@/lib/tax/deadline-config'
 import type { CompanyLookupResult } from '@/lib/company-lookup/types'
+import { DEFAULT_LEDGER_CURRENCY, isKronaLedger } from '@/lib/currency/ledger-currency'
 import type { EntityType } from '@/types'
 
 /**
@@ -28,6 +29,13 @@ export interface CreateCompanyInput {
   /** Raw org number as typed; normalised here, refused when malformed. */
   orgNumber?: string | null
   /**
+   * ISO 4217 currency the ledger is kept in (companies.ledger_currency).
+   * Default SEK. Written while the company is still empty, which is the only
+   * time the database lets it change. A company on another currency than SEK
+   * gets no Swedish tax deadlines: they are Skatteverket's.
+   */
+  ledgerCurrency?: string
+  /**
    * company_settings partial to persist. UI-only and managed fields are
    * stripped here (id, user_id, company_id, timestamps, first-fiscal-year
    * helpers), so callers may pass the wizard state as-is.
@@ -43,6 +51,7 @@ export const COMPANY_CREATION_ERRORS = {
   org_number_invalid: 'org_number_invalid',
   create_failed: 'Kunde inte skapa företag. Försök igen.',
   org_number_save_failed: 'Kunde inte spara organisationsnummer. Försök igen.',
+  ledger_currency_save_failed: 'Kunde inte spara bokföringsvaluta. Försök igen.',
   chart_failed: 'Kunde inte skapa kontoplan. Försök igen.',
   settings_failed: 'Kunde inte spara inställningar. Försök igen.',
   period_failed: 'Kunde inte skapa räkenskapsår. Försök igen.',
@@ -123,6 +132,22 @@ export async function createCompanyCore(
     if (orgUpdateError) {
       await rollback('org_number update failed', orgUpdateError)
       return { error: COMPANY_CREATION_ERRORS.org_number_save_failed }
+    }
+  }
+
+  // The currency the ledger is kept in. Written before anything is booked, so
+  // the lock trigger (a company with books keeps its currency) lets it through;
+  // MUST be error-checked and rolled back like the org number: a company on the
+  // wrong currency would label every amount wrongly from its first voucher.
+  const ledgerCurrency = input.ledgerCurrency ?? DEFAULT_LEDGER_CURRENCY
+  if (!isKronaLedger(ledgerCurrency)) {
+    const { error: currencyError } = await supabase
+      .from('companies')
+      .update({ ledger_currency: ledgerCurrency })
+      .eq('id', newCompanyId)
+    if (currencyError) {
+      await rollback('ledger currency update failed', currencyError)
+      return { error: COMPANY_CREATION_ERRORS.ledger_currency_save_failed }
     }
   }
 
@@ -218,15 +243,19 @@ export async function createCompanyCore(
   // 5. Create the automatic tax deadlines while the onboarding data is still
   // available. Treat this as part of company creation so a new company never
   // starts in the broken state where valid settings exist without deadlines.
-  try {
-    await regenerateTaxDeadlinesForUser(
-      supabase,
-      newCompanyId,
-      toDeadlineSettings(settingsToSave as Partial<CompanySettingsForDeadlines>),
-    )
-  } catch (deadlineError) {
-    await rollback('tax deadline generation failed', deadlineError)
-    return { error: COMPANY_CREATION_ERRORS.deadlines_failed }
+  // The deadlines are Skatteverket's (moms, AGI, INK2): a company that keeps
+  // its books in another currency than SEK is not one of its filers.
+  if (isKronaLedger(ledgerCurrency)) {
+    try {
+      await regenerateTaxDeadlinesForUser(
+        supabase,
+        newCompanyId,
+        toDeadlineSettings(settingsToSave as Partial<CompanySettingsForDeadlines>),
+      )
+    } catch (deadlineError) {
+      await rollback('tax deadline generation failed', deadlineError)
+      return { error: COMPANY_CREATION_ERRORS.deadlines_failed }
+    }
   }
 
   return { companyId: newCompanyId }

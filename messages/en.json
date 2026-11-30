@@ -1795,6 +1795,13 @@
     "iframe_title": "Invoice PDF preview"
   },
   "settings_bookkeeping": {
+    "ledger_currency_label": "Ledger currency",
+    "ledger_currency_help": "The currency the books are kept in. Every amount in reports, exports and SIE files is in this currency and nothing is converted. Swedish VAT, AGI, income tax return and Skatteverket features are only available for SEK. It can be changed until the first voucher, invoice or supplier invoice exists; after that it is locked, because a change would relabel the history.",
+    "ledger_currency_sek_option": "SEK (Swedish krona)",
+    "ledger_currency_saved": "The ledger currency is now {currency}.",
+    "ledger_currency_not_saved": "Could not change the ledger currency",
+    "ledger_currency_try_again": "Try again.",
+    "ledger_currency_locked_note": "The books have started, so the currency can no longer be changed.",
     "group_basics": "Basics",
     "group_automation": "Automation",
     "method_heading": "Accounting method",

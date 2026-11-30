@@ -16,6 +16,7 @@ import { DimensionsToggle } from '@/components/settings/DimensionsToggle'
 import { MileageToggle } from '@/components/settings/MileageToggle'
 import { SalesOrdersToggle } from '@/components/settings/SalesOrdersToggle'
 import { AccountingFrameworkForm } from '@/components/settings/AccountingFrameworkForm'
+import { LedgerCurrencyRow } from '@/components/settings/LedgerCurrencyRow'
 import {
   SettingsGroup,
   SettingsRow,
@@ -111,6 +112,7 @@ export function BookkeepingSettingsContent() {
               onSaved={(next) => setFramework(next)}
             />
           )}
+          <LedgerCurrencyRow />
           <SettingsRow
             label={t('method_label')}
             htmlFor="accounting_method"

@@ -34,6 +34,55 @@ describe('CompanySetupSchema', () => {
     expect(result.success).toBe(true)
   })
 
+  describe('ledger_currency', () => {
+    const foreign = { name: 'Example Ltd', entity_type: 'aktiebolag' as const, vat_registered: false, f_skatt: false, ledger_currency: 'USD' }
+
+    it('creates a foreign company without an org number, VAT registration or F-skatt', () => {
+      const result = CompanySetupSchema.safeParse(foreign)
+      expect(result.success).toBe(true)
+      if (result.success) {
+        const plan = planCompanySetup(result.data)
+        expect(plan.ok && plan.input.ledgerCurrency).toBe('USD')
+        expect(plan.ok && plan.input.settings.org_number).toBeNull()
+      }
+    })
+
+    it('defaults to SEK when ledger_currency is omitted', () => {
+      const result = CompanySetupSchema.safeParse({ ...base, ledger_currency: undefined })
+      expect(result.success).toBe(true)
+      if (result.success) {
+        const plan = planCompanySetup(result.data)
+        expect(plan.ok && plan.input.ledgerCurrency).toBe('SEK')
+      }
+    })
+
+    it('refuses a malformed or unknown currency code', () => {
+      for (const ledger_currency of ['usd', 'US', 'ZZZ', 'DOLLAR']) {
+        expect(CompanySetupSchema.safeParse({ ...foreign, ledger_currency }).success, ledger_currency).toBe(false)
+      }
+    })
+
+    it('refuses Swedish tax registrations on a foreign ledger', () => {
+      const result = CompanySetupSchema.safeParse({
+        ...foreign,
+        vat_registered: true,
+        moms_period: 'quarterly',
+        f_skatt: true,
+        org_number: '5560000001',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.path.join('.')).sort()).toEqual(
+          expect.arrayContaining(['f_skatt', 'org_number', 'vat_registered']),
+        )
+      }
+    })
+
+    it('still lets a SEK company state SEK explicitly with its Swedish registrations', () => {
+      expect(CompanySetupSchema.safeParse({ ...base, ledger_currency: 'SEK' }).success).toBe(true)
+    })
+  })
+
   it('defaults an omitted accounting_method by form and flags it in the plan', () => {
     // Minimal-input decision 2026-08-26: orgnr + moms period is the whole ask.
     const ab = CompanySetupSchema.safeParse({ ...base, accounting_method: undefined })

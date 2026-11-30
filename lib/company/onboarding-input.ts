@@ -3,6 +3,7 @@ import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { computeFiscalPeriod } from '@/lib/company/compute-fiscal-period'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
+import { DEFAULT_LEDGER_CURRENCY, isKronaLedger, isLedgerCurrencyCode } from '@/lib/currency/ledger-currency'
 import type { CreateCompanyInput } from '@/lib/company/create-company'
 
 /**
@@ -57,8 +58,45 @@ export const CompanySetupSchema = z
     city: z.string().trim().max(100).optional(),
     /** Team (byrå) to attach the company to. Defaults to the caller's own team. */
     team_id: z.string().uuid().optional(),
+    /**
+     * ISO 4217 currency the ledger is kept in (companies.ledger_currency),
+     * default SEK. Another currency is for a company outside Sweden that keeps
+     * its books in its own currency: the amounts are labelled, never converted,
+     * and the Swedish-law features (moms, AGI, INK2, Skatteverket) are off for
+     * it. Fixed at creation: it cannot change once there are books.
+     */
+    ledger_currency: z
+      .string()
+      .refine(isLedgerCurrencyCode, { message: 'ledger_currency must be an upper-case ISO 4217 currency code, e.g. USD.' })
+      .optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.ledger_currency !== undefined && !isKronaLedger(value.ledger_currency)) {
+      // A foreign ledger has no Swedish tax registrations: refuse them rather
+      // than store Swedish-law data (a momsregistreringsnummer, F-skatt, an
+      // organisationsnummer) that every Swedish filing would then read.
+      if (value.vat_registered) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['vat_registered'],
+          message: `vat_registered must be false when ledger_currency is ${value.ledger_currency}: Swedish VAT registration needs a SEK ledger.`,
+        })
+      }
+      if (value.f_skatt) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['f_skatt'],
+          message: `f_skatt must be false when ledger_currency is ${value.ledger_currency}: F-skatt is a Swedish approval.`,
+        })
+      }
+      if (value.org_number) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['org_number'],
+          message: `org_number must be omitted when ledger_currency is ${value.ledger_currency}: it is a Swedish organisationsnummer.`,
+        })
+      }
+    }
     if (value.vat_registered && !value.moms_period) {
       ctx.addIssue({
         code: 'custom',
@@ -158,6 +196,7 @@ export function planCompanySetup(setup: CompanySetup): CompanySetupPlan {
       entityType: setup.entity_type,
       companyName: setup.name,
       orgNumber: setup.org_number,
+      ledgerCurrency: setup.ledger_currency ?? DEFAULT_LEDGER_CURRENCY,
       settings,
       fiscalPeriod: { startDate: period.startStr, endDate: period.endStr, name: period.periodName },
     },
