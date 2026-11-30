@@ -106,6 +106,28 @@ describe('generateSIEExport', () => {
     expect(lines[7]).toBe('#RAR 0 20240101 20241231')
   })
 
+  it('states #VALUTA for a ledger kept in another currency, and leaves a kronor file without it', async () => {
+    const { getLedgerCurrency } = await import('@/lib/currency/ledger-currency')
+    const queue = () => [
+      { data: { id: 'period-1', period_start: '2024-01-01', period_end: '2024-12-31' }, error: null },
+      { data: null, error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+    ]
+    results = queue()
+    vi.mocked(getLedgerCurrency).mockResolvedValueOnce('USD')
+    const usd = await generateSIEExport(supabase, 'company-1', baseOptions)
+    expect(usd.split('\r\n')).toContain('#VALUTA USD')
+
+    resultIdx = 0
+    results = queue()
+    const sek = await generateSIEExport(supabase, 'company-1', baseOptions)
+    expect(sek).not.toContain('#VALUTA')
+  })
+
   it('hyphenates a bare 10-digit org_number in #ORGNR', async () => {
     results = [
       { data: { id: 'period-1', period_start: '2024-01-01', period_end: '2024-12-31' }, error: null },
@@ -806,3 +828,10 @@ describe('generateSIEExport', () => {
     expect(output).toContain('"Stängning Bokio"')
   })
 })
+
+// The company's ledger currency is one extra read (SEK here): the queued
+// mock responses are positional, so the loader is stubbed instead of taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))

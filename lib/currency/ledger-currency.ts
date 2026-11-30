@@ -73,12 +73,30 @@ export function ledgerCurrencyExcelFormat(ledgerCurrency: string | null | undefi
   return `#,##0.00 " ${ledgerCurrencyUnit(ledgerCurrency)}"`
 }
 
-/** The company's ledger currency, SEK when the row cannot be read. */
+/**
+ * The company's ledger currency, for gates and money paths (SIE import and
+ * export, year-end close). Throws when the row cannot be read: a read failure
+ * must stop the operation, never silently turn a USD ledger into a SEK one.
+ */
 export async function getLedgerCurrency(supabase: SupabaseClient, companyId: string): Promise<string> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('companies')
     .select('ledger_currency')
     .eq('id', companyId)
     .maybeSingle()
-  return normalizeLedgerCurrency((data as { ledger_currency?: string | null } | null)?.ledger_currency)
+  if (error) throw new Error(`Could not read the ledger currency: ${error.message}`)
+  if (!data) throw new Error('Could not read the ledger currency: company not found')
+  return normalizeLedgerCurrency((data as { ledger_currency?: string | null }).ledger_currency)
+}
+
+/**
+ * The same read for display labels only: SEK when the row cannot be read. Never
+ * use it to gate or compute anything.
+ */
+export async function getLedgerCurrencyForDisplay(supabase: SupabaseClient, companyId: string): Promise<string> {
+  try {
+    return await getLedgerCurrency(supabase, companyId)
+  } catch {
+    return DEFAULT_LEDGER_CURRENCY
+  }
 }

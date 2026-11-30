@@ -146,3 +146,10 @@ describe('POST /api/import/sie/parse', () => {
     expect(body.validation.warnings.some((w) => w.includes('felaktigt teckenkodad'))).toBe(false)
   })
 })
+
+// The company's ledger currency is one extra read (SEK here): the queued
+// mock responses are positional, so the loader is stubbed instead of taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))

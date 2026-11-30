@@ -6,6 +6,7 @@ import { formatOrgNumber } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 import { getOpeningBalances } from './opening-balances'
 import type { SIEExportOptions, JournalEntry, JournalEntryLine, BASAccount } from '@/types'
+import { getLedgerCurrency, isKronaLedger } from '@/lib/currency/ledger-currency'
 
 const log = createLogger('reports:sie-export')
 
@@ -175,6 +176,11 @@ export async function generateSIEExport(
   }
 
   lines.push(`#FNAMN "${escapeQuotes(options.company_name)}"`)
+  // #VALUTA is optional and absent means SEK (SIE 4B), so a kronor ledger's
+  // file stays as it always was; any other ledger currency is stated, or the
+  // reader would take its amounts for kronor.
+  const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+  if (!isKronaLedger(ledgerCurrency)) lines.push(`#VALUTA ${ledgerCurrency}`)
 
   // === Fiscal year ===
   // #RAR 0 = current year, #RAR -1 = previous year (both should be present per spec)

@@ -10,6 +10,7 @@ import { suggestMappings, getMappingStats, isSystemAccount } from '@/lib/import/
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from '@/lib/import/sie-artifact-scan'
 import { generateImportPreview, checkDuplicateImport, checkDuplicatePeriodImport } from '@/lib/import/sie-import'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { SIEAccountMappingRecord } from '@/lib/import/types'
@@ -114,7 +115,7 @@ export const POST = withRouteContext(
         }
       }
 
-      const validation = validateSIEFile(parsed)
+      const validation = validateSIEFile(parsed, { ledgerCurrency: await getLedgerCurrency(supabase, companyId!) })
 
       if (!validation.valid) {
         return errorResponseFromCode('SIE_PARSE_VALIDATION_FAILED', opLog, {
