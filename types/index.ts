@@ -37,6 +37,11 @@ export interface Company {
   created_by: string
   team_id: string | null
   archived_at: string | null
+  // ISO 4217 currency the ledger is kept in (migration 20261201000000). SEK
+  // unless the company was created with another one. Optional so fixtures and
+  // older select lists that omit the column keep compiling; readers go through
+  // normalizeLedgerCurrency (lib/currency/ledger-currency.ts).
+  ledger_currency?: LedgerCurrency
   created_at: string
   updated_at: string
   // Denormalised from company_settings onto the active company in the

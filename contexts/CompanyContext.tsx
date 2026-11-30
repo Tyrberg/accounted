@@ -5,6 +5,7 @@ import type { Company, CompanyRole, Team } from '@/types'
 import type { CapabilityKey } from '@/lib/entitlements/keys'
 import type { EntitlementState } from '@/lib/entitlements/has-capability'
 import type { MultiUserAccess } from '@/lib/entitlements/multi-user-state'
+import { ledgerCurrencyUnit, normalizeLedgerCurrency } from '@/lib/currency/ledger-currency'
 
 /** The user's byrå team membership (teams.kind = 'byra'), when any (WL-08). */
 export interface ByraTeamRef {
@@ -94,6 +95,20 @@ export function useCompany() {
   const ctx = useContext(CompanyContext)
   if (!ctx) throw new Error('useCompany must be used within CompanyProvider')
   return ctx
+}
+
+/**
+ * The active company's ledger currency (companies.ledger_currency), SEK
+ * outside a CompanyProvider or without a company.
+ */
+export function useLedgerCurrency(): string {
+  const ctx = useContext(CompanyContext)
+  return normalizeLedgerCurrency(ctx?.company?.ledger_currency)
+}
+
+/** The unit printed after a ledger amount: "kr" for kronor, else the ISO code. */
+export function useLedgerCurrencyUnit(): string {
+  return ledgerCurrencyUnit(useLedgerCurrency())
 }
 
 export function useCompanyOptional() {
