@@ -17,6 +17,8 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { FiscalPeriod, YearEndPreview, YearEndResult } from '@/types'
 import type { BokslutReadinessReport } from '@/lib/bokslut/readiness-aggregator'
 import { PreflightStep } from '@/components/bookkeeping/year-end/PreflightStep'
+import { useLedgerCurrency } from '@/contexts/CompanyContext'
+import { isKronaLedger } from '@/lib/currency/ledger-currency'
 import { DispositionsStep } from '@/components/bookkeeping/year-end/DispositionsStep'
 import { AccrualsStep } from '@/components/bookkeeping/year-end/AccrualsStep'
 import { PreviewStep } from '@/components/bookkeeping/year-end/PreviewStep'
@@ -64,6 +66,11 @@ export default function YearEndPage() {
   )
 
   // ---- Wizard state ----
+  // Dispositions (bolagsskatt, utdelning, avsättningar) are Swedish tax and
+  // company-law steps: a company on another ledger currency than SEK closes
+  // its year without them (result to 2099, omföring to 2098).
+  const kronaLedger = isKronaLedger(useLedgerCurrency())
+  const stepOrder = kronaLedger ? STEP_ORDER : STEP_ORDER.filter((s) => s !== 'dispositions')
   const [step, setStep] = useState<Step>('preflight')
   const [report, setReport] = useState<BokslutReadinessReport | null>(null)
   const [reportLoading, setReportLoading] = useState(false)
@@ -207,7 +214,7 @@ export default function YearEndPage() {
     }
   }, [selectedPeriodId, report?.period.name, toast])
 
-  const currentStepIndex = STEP_ORDER.indexOf(step)
+  const currentStepIndex = stepOrder.indexOf(step)
 
   const showWizard = useMemo(
     () => selectedPeriodId !== null && (periods?.length ?? 0) > 0,
@@ -355,7 +362,7 @@ export default function YearEndPage() {
           role="tablist"
           aria-label="Bokslutets steg"
         >
-          {STEP_ORDER.map((s, i) => (
+          {stepOrder.map((s, i) => (
             <React.Fragment key={s}>
               {i > 0 && <span className="h-px min-w-4 flex-1 bg-border" aria-hidden="true" />}
               <button
@@ -414,7 +421,7 @@ export default function YearEndPage() {
         <AccrualsStep
           periodId={selectedPeriodId}
           onBack={() => setStep('preflight')}
-          onContinue={() => setStep('dispositions')}
+          onContinue={() => (kronaLedger ? setStep('dispositions') : void goToPreview())}
         />
       )}
 
@@ -432,7 +439,7 @@ export default function YearEndPage() {
           preview={preview}
           isLoading={previewLoading}
           error={previewError}
-          onBack={() => setStep('dispositions')}
+          onBack={() => setStep(kronaLedger ? 'dispositions' : 'accruals')}
           onContinue={() => setStep('execute')}
         /></div>
       )}

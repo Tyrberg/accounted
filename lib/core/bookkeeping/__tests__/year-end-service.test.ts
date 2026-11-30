@@ -224,6 +224,13 @@ vi.mock('@/lib/bookkeeping/currency-revaluation', () => ({
   executeCurrencyRevaluation: vi.fn().mockResolvedValue(null),
 }))
 
+// The ledger currency is read once per close (SEK here): the queued results
+// below are positional, so the loader is stubbed instead of taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
+
 vi.mock('../period-service', () => ({
   lockPeriod: vi.fn(),
   closePeriod: vi.fn(),
@@ -1135,6 +1142,35 @@ describe('previewYearEndClosing', () => {
     // 8811 is a disposition, not a tax account: the warning must still fire.
     expect(preview.netResult).toBe(225000)
     expect(preview.bolagsskattMissing).toBe(true)
+  })
+
+  it('skips the bolagsskatt advisory and the SEK revaluation on a ledger kept in another currency', async () => {
+    const { getLedgerCurrency } = await import('@/lib/currency/ledger-currency')
+    const { previewCurrencyRevaluation } = await import('@/lib/bookkeeping/currency-revaluation')
+    vi.mocked(getLedgerCurrency).mockResolvedValueOnce('USD')
+    vi.mocked(previewCurrencyRevaluation).mockClear()
+    results = [
+      { data: { entity_type: 'aktiebolag' }, error: null },
+      { data: { period_end: '2024-12-31' }, error: null },
+    ]
+    vi.mocked(generateTrialBalance).mockResolvedValue({
+      rows: [
+        { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500000 },
+        { account_number: '5010', account_name: 'Lokalhyra', account_class: 5, closing_debit: 200000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 200000,
+      totalCredit: 500000,
+    } as never)
+
+    const supabase = makeClient()
+    const preview = await previewYearEndClosing(supabase as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(preview.netResult).toBe(300000)
+    expect(preview.closingAccount).toBe('2099')
+    expect(preview.bolagsskattMissing).toBe(false)
+    expect(preview.currencyRevaluation).toBeNull()
+    expect(previewCurrencyRevaluation).not.toHaveBeenCalled()
   })
 
   it('does not flag bolagsskattMissing when 8910 is booked', async () => {
