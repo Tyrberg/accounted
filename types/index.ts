@@ -7,6 +7,11 @@ export type EntityType = 'enskild_firma' | 'aktiebolag'
 // Only meaningful for entity_type='aktiebolag'.
 export type AccountingFramework = 'k2' | 'k3'
 
+// The currency the ledger is kept in (ISO 4217): the unit of every journal line's
+// debit and credit. SEK unless the company was created with another one
+// (migration 20261201000000); lib/currency/ledger-currency.ts is its home.
+export type LedgerCurrency = string
+
 // Company role for multi-tenant access
 export type CompanyRole = 'owner' | 'admin' | 'member' | 'viewer'
 
