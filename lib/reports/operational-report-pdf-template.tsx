@@ -7,6 +7,7 @@ import {
   StyleSheet,
 } from '@react-pdf/renderer'
 import { pdfNumberText, formatDateSv } from '@/lib/pdf/number-text'
+import { ledgerAmountsNote } from '@/lib/currency/ledger-currency'
 import type {
   CompanySettings,
   LatestVoucherPerSeries,
@@ -246,9 +247,12 @@ interface CommonHeaderProps {
   filterNote?: string
   /** Highest posted voucher per series in the window. Reconciliation aid (#1267). */
   latestVouchers?: LatestVoucherPerSeries[]
+  /** companies.ledger_currency; a non-SEK ledger gets a "Belopp i USD" line. */
+  ledgerCurrency?: string | null
 }
 
-function HeaderBlock({ title, company, period, filterNote, latestVouchers }: CommonHeaderProps) {
+function HeaderBlock({ title, company, period, filterNote, latestVouchers, ledgerCurrency }: CommonHeaderProps) {
+  const amountsNote = ledgerAmountsNote(ledgerCurrency)
   const companyDisplayName = company.company_name || ''
   const periodLabel = period.start && period.end
     ? `${formatDateSv(period.start)}: ${formatDateSv(period.end)}`
@@ -264,6 +268,7 @@ function HeaderBlock({ title, company, period, filterNote, latestVouchers }: Com
         {periodLabel && (
           <Text style={styles.period}>Period: {periodLabel}</Text>
         )}
+        {amountsNote && <Text style={styles.period}>{amountsNote}</Text>}
         {vouchersLabel && (
           <Text style={styles.period}>{LATEST_VOUCHERS_LABEL}: {vouchersLabel}</Text>
         )}
@@ -310,9 +315,10 @@ interface ResultatrapportPDFProps {
   generatedAt: string
   /** Partial-view disclosure line (dimension-filtered exports). */
   filterNote?: string
+  ledgerCurrency?: string | null
 }
 
-export function ResultatrapportPDF({ report, company, generatedAt, filterNote }: ResultatrapportPDFProps) {
+export function ResultatrapportPDF({ report, company, generatedAt, filterNote, ledgerCurrency }: ResultatrapportPDFProps) {
   const hasPrior = report.prior_period !== null
 
   return (
@@ -324,6 +330,7 @@ export function ResultatrapportPDF({ report, company, generatedAt, filterNote }:
           period={report.period}
           filterNote={filterNote}
           latestVouchers={report.latest_vouchers}
+          ledgerCurrency={ledgerCurrency}
         />
 
         <View style={styles.tableHeader}>
@@ -387,9 +394,10 @@ interface BalansrapportPDFProps {
   report: BalansrapportReport
   company: CompanySettings
   generatedAt: string
+  ledgerCurrency?: string | null
 }
 
-export function BalansrapportPDF({ report, company, generatedAt }: BalansrapportPDFProps) {
+export function BalansrapportPDF({ report, company, generatedAt, ledgerCurrency }: BalansrapportPDFProps) {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
@@ -398,6 +406,7 @@ export function BalansrapportPDF({ report, company, generatedAt }: Balansrapport
           company={company}
           period={report.period}
           latestVouchers={report.latest_vouchers}
+          ledgerCurrency={ledgerCurrency}
         />
 
         <View style={styles.tableHeader}>

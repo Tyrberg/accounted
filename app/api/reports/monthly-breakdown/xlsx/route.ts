@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { generateMonthlyBreakdown } from '@/lib/reports/monthly-breakdown'
@@ -34,6 +35,8 @@ export const GET = withRouteContext('report.monthly_breakdown.xlsx', async (requ
   try {
     const breakdown = await generateMonthlyBreakdown(supabase, companyId, periodId)
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const buffer = reportToWorkbook([
       {
         name: 'Månadsbrytning',
@@ -46,7 +49,7 @@ export const GET = withRouteContext('report.monthly_breakdown.xlsx', async (requ
         rows: breakdown.months,
         mapRow: (m) => [m.label, m.income, m.expenses, m.net],
       },
-    ])
+    ], { ledgerCurrency })
 
     const filename = xlsxFilename(
       'manadsbrytning',

@@ -63,6 +63,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useRangeSelect } from '@/lib/hooks/use-range-select'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
+import { normalizeLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { NEEDS_DOC_SOURCE_TYPES } from '@/lib/worklist/types'
 import type { JournalEntry, JournalEntryLine } from '@/types'
@@ -221,6 +222,7 @@ export default function JournalEntryList({
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const company = useCompanyOptional()?.company ?? null
+  const ledgerCurrency = normalizeLedgerCurrency(company?.ledger_currency)
   const t = useTranslations('journal_list')
   // Loads the BAS chart chunk after mount and re-renders once names and
   // descriptions for non-hardcoded accounts are available.
@@ -1612,7 +1614,7 @@ export default function JournalEntryList({
                         </span>
                       </td>
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', struckCell)}>
-                        {formatCurrency(voucherTotal, 'SEK', { minimumFractionDigits: 2 })}
+                        {formatCurrency(voucherTotal, ledgerCurrency, { minimumFractionDigits: 2 })}
                       </td>
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right py-[9px]')}>
                         <span className="inline-flex items-center justify-end gap-2">

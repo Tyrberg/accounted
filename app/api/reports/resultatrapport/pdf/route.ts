@@ -1,3 +1,4 @@
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { renderToBuffer } from '@react-pdf/renderer'
@@ -58,8 +59,11 @@ export const GET = withRouteContext('report.resultatrapport.pdf', async (request
       dimensions: dimFilter.dimensions,
     })
 
+    const ledgerCurrency = await getLedgerCurrency(supabase, companyId)
+
     const pdfBuffer = await renderToBuffer(
       ResultatrapportPDF({
+        ledgerCurrency,
         report,
         company: companyRow as CompanySettings,
         generatedAt: new Date().toISOString(),

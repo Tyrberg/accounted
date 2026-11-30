@@ -9,7 +9,8 @@ import * as XLSX from 'xlsx'
  * the `z` (number format) field on the cell object.
  *
  * Currency format follows the Swedish accounting convention used in formatCurrency
- * (`lib/utils.ts`): `#,##0.00 " kr"`. Dates use ISO `yyyy-mm-dd` to match
+ * (`lib/utils.ts`): `#,##0.00 " kr"`, or the company's ISO code when its ledger
+ * is kept in another currency (`ledgerCurrency` option). Dates use ISO `yyyy-mm-dd` to match
  * `formatDate(x)`. Both align with how figures are displayed in-app.
  *
  * Bolding the header row would require `xlsx-style` or `cellStyles: true` which
@@ -21,6 +22,8 @@ import * as XLSX from 'xlsx'
  * column. This keeps the produced file legible in Excel/Numbers without any
  * post-processing by the caller.
  */
+
+import { ledgerCurrencyExcelFormat, ledgerCurrencyUnit } from '@/lib/currency/ledger-currency'
 
 export type CellValue = string | number | Date | null | undefined
 export type ColumnFormat = 'text' | 'currency' | 'decimal' | 'date' | 'integer' | 'percent'
@@ -46,7 +49,6 @@ export interface SheetSpec<TRow> {
   mapRow: (row: TRow) => CellValue[]
 }
 
-const CURRENCY_FORMAT = '#,##0.00 " kr"'
 // Money amount WITHOUT the " kr" suffix: for columns whose currency varies per
 // row (e.g. article prices with a separate Valuta column).
 const DECIMAL_FORMAT = '#,##0.00'
@@ -54,10 +56,10 @@ const DATE_FORMAT = 'yyyy-mm-dd'
 const INTEGER_FORMAT = '#,##0'
 const PERCENT_FORMAT = '0.00%'
 
-function formatToZ(format: ColumnFormat): string | undefined {
+function formatToZ(format: ColumnFormat, ledgerCurrency?: string | null): string | undefined {
   switch (format) {
     case 'currency':
-      return CURRENCY_FORMAT
+      return ledgerCurrencyExcelFormat(ledgerCurrency)
     case 'decimal':
       return DECIMAL_FORMAT
     case 'date':
@@ -77,7 +79,7 @@ function formatToZ(format: ColumnFormat): string | undefined {
  * are always 10 chars; integers add thousand separators). For strings we use
  * actual length. Null/undefined cells contribute 0.
  */
-function displayLength(value: CellValue, format: ColumnFormat): number {
+function displayLength(value: CellValue, format: ColumnFormat, ledgerCurrency?: string | null): number {
   if (value === null || value === undefined) return 0
   if (value instanceof Date) return 10 // yyyy-mm-dd
   if (typeof value === 'number') {
@@ -87,7 +89,7 @@ function displayLength(value: CellValue, format: ColumnFormat): number {
         const formatted = Math.abs(value)
           .toFixed(2)
           .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
-        return formatted.length + 3 + (value < 0 ? 1 : 0) // +3 for " kr"
+        return formatted.length + 1 + ledgerCurrencyUnit(ledgerCurrency).length + (value < 0 ? 1 : 0) // + the space and the unit
       }
       case 'decimal': {
         const formatted = Math.abs(value)
@@ -120,7 +122,7 @@ function displayLength(value: CellValue, format: ColumnFormat): number {
 // single type parameter. Per-sheet type safety still applies inside each
 // `SheetSpec<TRow>` declaration.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
-export function reportToWorkbook<_T = unknown>(spec: ReadonlyArray<SheetSpec<any>>, options: { bookType?: 'xlsx' | 'csv' } = {}): Buffer {
+export function reportToWorkbook<_T = unknown>(spec: ReadonlyArray<SheetSpec<any>>, options: { bookType?: 'xlsx' | 'csv'; ledgerCurrency?: string | null } = {}): Buffer {
   if (spec.length === 0) {
     throw new Error('reportToWorkbook: at least one sheet spec is required')
   }
@@ -149,7 +151,7 @@ export function reportToWorkbook<_T = unknown>(spec: ReadonlyArray<SheetSpec<any
     // Apply per-column number format on body cells (skip header row at r=0).
     if (bodyRows.length > 0) {
       for (let colIdx = 0; colIdx < sheet.columns.length; colIdx++) {
-        const fmt = formatToZ(sheet.columns[colIdx].format)
+        const fmt = formatToZ(sheet.columns[colIdx].format, options.ledgerCurrency)
         if (!fmt) continue
         for (let rowIdx = 1; rowIdx <= bodyRows.length; rowIdx++) {
           const ref = XLSX.utils.encode_cell({ r: rowIdx, c: colIdx })
@@ -168,7 +170,7 @@ export function reportToWorkbook<_T = unknown>(spec: ReadonlyArray<SheetSpec<any
       let maxLen = col.header.length
       for (const row of bodyRows) {
         const cellValue = row[colIdx]
-        const len = displayLength(cellValue as CellValue, col.format)
+        const len = displayLength(cellValue as CellValue, col.format, options.ledgerCurrency)
         if (len > maxLen) maxLen = len
       }
       const width = Math.min(Math.max(maxLen + 2, 8), 60)

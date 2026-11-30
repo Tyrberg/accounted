@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation'
-import { getReport } from '@/lib/reports/catalog'
+import { getReport, reportUnavailableForLedger } from '@/lib/reports/catalog'
+import { getLedgerCurrency } from '@/lib/currency/ledger-currency'
 import { FocusedReport } from '@/components/reports/FocusedReport'
 import { getDashboardAuthContext, getDashboardCompanyId } from '../../request-context'
 import type { FiscalPeriod } from '@/types'
@@ -29,6 +30,12 @@ export default async function ReportSlugPage({
     getDashboardAuthContext(),
     getDashboardCompanyId(),
   ])
+  // A Swedish-law report (moms, INK2, ...) does not exist for a company whose
+  // ledger is not kept in SEK. Strict read: an unreadable row is an error, not
+  // a pass.
+  if (report.swedishLaw && companyId && reportUnavailableForLedger(report, await getLedgerCurrency(supabase, companyId))) {
+    notFound()
+  }
   const needsFiscalPeriod = report.params !== 'calendar' && report.params !== 'none'
   const { data: periods } = companyId && needsFiscalPeriod
     ? await supabase

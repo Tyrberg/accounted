@@ -59,6 +59,7 @@ import { useDimensions } from '@/lib/reference-data/hooks'
 import { DetailPager } from '@/components/common/DetailPager'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
+import { normalizeLedgerCurrency } from '@/lib/currency/ledger-currency'
 import type { JournalEntry, JournalEntryLine } from '@/types'
 import type { UnderlagReference } from '@/lib/core/bookkeeping/journal-entry-references'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
@@ -129,6 +130,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const router = useRouter()
   const { canWrite } = useCanWrite()
   const company = useCompanyOptional()?.company ?? null
+  const ledgerCurrency = normalizeLedgerCurrency(company?.ledger_currency)
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
   const tCommon = useTranslations('common')
@@ -413,7 +415,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const totalDebit = lines.reduce((sum, l) => sum + (Number(l.debit_amount) || 0), 0)
   const totalCredit = lines.reduce((sum, l) => sum + (Number(l.credit_amount) || 0), 0)
 
-  const foreignLines = lines.filter(l => l.currency && l.currency !== 'SEK' && l.amount_in_currency != null)
+  const foreignLines = lines.filter(l => l.currency && l.currency !== 'SEK' && l.currency !== ledgerCurrency && l.amount_in_currency != null)
   const hasForeignCurrency = foreignLines.length > 0
   // For the summary: use the first foreign line's data (the settlement line)
   const foreignCurrency = hasForeignCurrency ? foreignLines[0].currency! : null
@@ -749,7 +751,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
               <DefRow label={t('currency_rate')}>
                 <span className="tabular-nums">
                   {foreignExchangeRate
-                    ? `1 ${foreignCurrency} = ${foreignExchangeRate.toLocaleString('sv-SE', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} SEK`
+                    ? `1 ${foreignCurrency} = ${foreignExchangeRate.toLocaleString('sv-SE', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} ${ledgerCurrency}`
                     : '-'}
                 </span>
               </DefRow>
@@ -1220,7 +1222,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
             ? t('confirm_post_description', {
                 voucher: commitVoucherPreview,
                 description: entry?.description || '',
-                amount: formatCurrency(totalDebit),
+                amount: formatCurrency(totalDebit, ledgerCurrency),
               })
             : t('confirm_post_description_generic', { description: entry?.description || '' })
         }

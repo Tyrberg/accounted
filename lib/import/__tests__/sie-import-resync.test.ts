@@ -484,3 +484,11 @@ describe('executeSIEImport replace mode: re-sync after deletion (issue #1667)', 
     expect(result.importId).toBeNull()
   })
 })
+
+// executeSIEImport reads the company's ledger currency once (SEK here): the
+// queued mock responses are positional, so the loader is stubbed instead of
+// taking a slot.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))

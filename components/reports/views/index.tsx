@@ -40,6 +40,7 @@ import {
 } from '@/lib/reports/vat-filing-gate'
 import { Table, TableBody } from '@/components/ui/table'
 import { useCompanySettings } from '@/components/settings/useSettings'
+import { useLedgerCurrencyUnit } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import { SkatteverketPanel } from '@/components/reports/SkatteverketPanel'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -429,6 +430,7 @@ function TrialBalanceDetailedRow({
   )
 }
 export function IncomeStatementView({ periodId, dateRange, dimensionFilter = null, onNavigateToAccount }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; onNavigateToAccount: (account: string) => void }) {
+  const unit = useLedgerCurrencyUnit()
   const [data, setData] = useState<IncomeStatementReport | null>(null)
   const [monthlyData, setMonthlyData] = useState<MonthlyDataPoint[]>([])
   const [monthlyLoading, setMonthlyLoading] = useState(false)
@@ -540,7 +542,7 @@ export function IncomeStatementView({ periodId, dateRange, dimensionFilter = nul
         <CardContent className="flex items-baseline justify-between p-6">
           <span className="text-sm font-medium">Rörelseresultat</span>
           <span className={`font-display text-xl tabular-nums ${data.total_revenue - data.total_expenses >= 0 ? 'text-success' : 'text-destructive'}`}>
-            {formatAmount(data.total_revenue - data.total_expenses)} kr
+            {formatAmount(data.total_revenue - data.total_expenses)} {unit}
           </span>
         </CardContent>
       </Card>
@@ -566,7 +568,7 @@ export function IncomeStatementView({ periodId, dateRange, dimensionFilter = nul
         <CardContent className="flex items-baseline justify-between p-6">
           <span className="text-sm font-medium">Årets resultat</span>
           <span className={`font-display text-xl tabular-nums ${data.net_result >= 0 ? 'text-success' : 'text-destructive'}`}>
-            {formatAmount(data.net_result)} kr
+            {formatAmount(data.net_result)} {unit}
           </span>
         </CardContent>
       </Card>
@@ -575,6 +577,7 @@ export function IncomeStatementView({ periodId, dateRange, dimensionFilter = nul
 }
 
 export function BalanceSheetView({ periodId, dateRange, onNavigateToAccount }: { periodId: string; dateRange: DateRangeValue; onNavigateToAccount: (account: string) => void }) {
+  const unit = useLedgerCurrencyUnit()
   const [data, setData] = useState<BalanceSheetReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -669,7 +672,7 @@ export function BalanceSheetView({ periodId, dateRange, onNavigateToAccount }: {
               <div className="text-right">
                 <Badge variant="destructive">Balanserar ej</Badge>
                 <p className="text-sm text-destructive mt-1 tabular-nums">
-                  Differens: {formatAmount(Math.abs(data.total_assets - data.total_equity_liabilities))} kr
+                  Differens: {formatAmount(Math.abs(data.total_assets - data.total_equity_liabilities))} {unit}
                 </p>
               </div>
             )}
@@ -686,6 +689,7 @@ export function BalanceSheetView({ periodId, dateRange, onNavigateToAccount }: {
 }
 
 export function ResultatrapportView({ periodId, dateRange, dimensionFilter = null, onNavigateToAccount }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; onNavigateToAccount: (account: string) => void }) {
+  const unit = useLedgerCurrencyUnit()
   const t = useTranslations('reports')
   const [data, setData] = useState<ResultatrapportReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -817,10 +821,10 @@ export function ResultatrapportView({ periodId, dateRange, dimensionFilter = nul
           <div className="grid gap-x-6 items-baseline grid-cols-[1fr_auto_auto]">
             <span className="text-sm font-medium">Beräknat resultat</span>
             <span className={`font-display text-xl tabular-nums w-32 text-right ${data.net_result_current >= 0 ? 'text-success' : 'text-destructive'}`}>
-              {formatAmount(data.net_result_current)} kr
+              {formatAmount(data.net_result_current)} {unit}
             </span>
             <span className="tabular-nums text-sm text-muted-foreground w-32 text-right">
-              {hasPrior ? `${formatAmount(data.net_result_prior)} kr` : '-'}
+              {hasPrior ? `${formatAmount(data.net_result_prior)} ${unit}` : '-'}
             </span>
           </div>
         </CardContent>
@@ -830,6 +834,7 @@ export function ResultatrapportView({ periodId, dateRange, dimensionFilter = nul
 }
 
 export function BalansrapportView({ periodId, dateRange, onNavigateToAccount }: { periodId: string; dateRange: DateRangeValue; onNavigateToAccount: (account: string) => void }) {
+  const unit = useLedgerCurrencyUnit()
   const t = useTranslations('reports')
   const [data, setData] = useState<BalansrapportReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -948,15 +953,15 @@ export function BalansrapportView({ periodId, dateRange, onNavigateToAccount }: 
         <CardContent className="p-6 space-y-2">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Summa tillgångar</span>
-            <span className="tabular-nums">{formatAmount(data.total_assets_ub)} kr</span>
+            <span className="tabular-nums">{formatAmount(data.total_assets_ub)} {unit}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Summa eget kapital, reserver, avsättningar och skulder</span>
-            <span className="tabular-nums">{formatAmount(data.total_equity_liabilities_ub)} kr</span>
+            <span className="tabular-nums">{formatAmount(data.total_equity_liabilities_ub)} {unit}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Beräknat resultat (ej bokslutsjusterat)</span>
-            <span className="tabular-nums">{formatAmount(data.beraknat_resultat)} kr</span>
+            <span className="tabular-nums">{formatAmount(data.beraknat_resultat)} {unit}</span>
           </div>
           <div className="flex justify-between items-center pt-2 border-t">
             <span className="text-sm font-medium">Balanscheck</span>
@@ -967,7 +972,7 @@ export function BalansrapportView({ periodId, dateRange, onNavigateToAccount }: 
                 <Badge variant="destructive">Balanserar ej</Badge>
                 {data.imbalance_diagnosis && (
                   <p className="text-sm text-destructive mt-1 tabular-nums">
-                    Differens: {formatAmount(Math.abs(data.imbalance_diagnosis.differens))} kr
+                    Differens: {formatAmount(Math.abs(data.imbalance_diagnosis.differens))} {unit}
                   </p>
                 )}
               </div>
@@ -996,6 +1001,7 @@ function ReportSectionTable({
   /** Report total, rendered as the table's tfoot (e.g. "Summa tillgångar"). */
   footer?: { label: string; amount: number; negate?: boolean }
 }) {
+  const unit = useLedgerCurrencyUnit()
   const fmt = (amount: number, neg?: boolean) =>
     neg ? `-${formatAmount(amount)}` : formatAmount(amount)
 
@@ -1026,13 +1032,13 @@ function ReportSectionTable({
                   <td className="px-4 py-1.5 w-20"><AccountNumber number={row.account_number} name={row.account_name} /></td>
                   <td className="px-4 py-1.5">{row.account_name}</td>
                   <td className="px-4 py-1.5 text-right tabular-nums w-32 whitespace-nowrap">
-                    {fmt(row.amount, negate)} kr
+                    {fmt(row.amount, negate)} {unit}
                   </td>
                 </tr>
               ))}
               <tr className="border-b font-medium">
                 <td colSpan={2} className="px-4 py-1.5 text-right text-muted-foreground">Summa</td>
-                <td className="px-4 py-1.5 text-right tabular-nums whitespace-nowrap">{fmt(section.subtotal, negate)} kr</td>
+                <td className="px-4 py-1.5 text-right tabular-nums whitespace-nowrap">{fmt(section.subtotal, negate)} {unit}</td>
               </tr>
             </React.Fragment>
           ))}
@@ -1041,7 +1047,7 @@ function ReportSectionTable({
           <tfoot>
             <tr className="font-medium">
               <td colSpan={2} className="px-4 py-2">{footer.label}</td>
-              <td className="px-4 py-2 text-right tabular-nums whitespace-nowrap">{fmt(footer.amount, footer.negate)} kr</td>
+              <td className="px-4 py-2 text-right tabular-nums whitespace-nowrap">{fmt(footer.amount, footer.negate)} {unit}</td>
             </tr>
           </tfoot>
         )}

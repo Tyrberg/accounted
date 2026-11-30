@@ -24,19 +24,22 @@ export function ReportLibrary({
   entityType,
   hasEmployees,
   dimensionsEnabled,
+  ledgerCurrency,
   openedAt,
   onOpen,
 }: {
   entityType?: EntityType
   hasEmployees?: boolean
   dimensionsEnabled?: boolean
+  /** companies.ledger_currency; Swedish-law reports are left out for a non-SEK ledger. */
+  ledgerCurrency?: string | null
   /** slug -> epoch ms for the "Senast öppnad" column. */
   openedAt: Record<string, number>
   onOpen: (slug: string) => void
 }) {
   const t = useTranslations('reports')
   const [query, setQuery] = useState('')
-  const allSections = getLibrarySections(entityType, hasEmployees, dimensionsEnabled)
+  const allSections = getLibrarySections(entityType, hasEmployees, dimensionsEnabled, ledgerCurrency)
 
   // Matched against the translated name and description plus the descriptor's
   // synonyms, so the vocabulary someone arrives with ("verifikat per konto")
