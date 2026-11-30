@@ -6,7 +6,6 @@ import { AccountingFrameworkSchema } from '@/lib/api/schemas'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { isLedgerCurrencyCode } from '@/lib/currency/ledger-currency'
 
 /**
  * GET /api/company/current
@@ -47,16 +46,6 @@ export async function GET() {
  */
 const PatchBodySchema = z.object({
   accounting_framework: AccountingFrameworkSchema.optional(),
-  /**
-   * The currency the ledger is kept in (ISO 4217). Only while the company has
-   * no journal entry, invoice or supplier invoice: the database refuses it
-   * after that (LEDGER_CURRENCY_LOCKED), since a change would relabel history.
-   * Sent on its own.
-   */
-  ledger_currency: z
-    .string()
-    .refine(isLedgerCurrencyCode, { message: 'ledger_currency must be an upper-case ISO 4217 currency code, e.g. USD.' })
-    .optional(),
 })
 
 /**
@@ -79,33 +68,6 @@ export const PATCH = withRouteContext(
   if (!validation.success) return validation.response
 
   const updates: Record<string, unknown> = {}
-
-  if (validation.data.ledger_currency !== undefined) {
-    if (validation.data.accounting_framework !== undefined) {
-      return NextResponse.json(
-        { error: 'Bokföringsvalutan ändras för sig, inte tillsammans med regelverk.' },
-        { status: 400 },
-      )
-    }
-    const { error } = await supabase
-      .from('companies')
-      .update({ ledger_currency: validation.data.ledger_currency })
-      .eq('id', companyId)
-    if (error) {
-      if (error.message?.includes('LEDGER_CURRENCY_LOCKED')) {
-        return NextResponse.json(
-          {
-            error: 'Bokföringsvalutan kan bara ändras innan bokföringen har börjat: det finns redan verifikat eller fakturor, och en ändring skulle byta valuta på alla belopp.',
-            code: 'LEDGER_CURRENCY_LOCKED',
-          },
-          { status: 409 },
-        )
-      }
-      return NextResponse.json({ error: 'Bokföringsvalutan kunde inte ändras' }, { status: 500 })
-    }
-    const { data } = await supabase.from('companies').select('id, ledger_currency').eq('id', companyId).single()
-    return NextResponse.json({ data })
-  }
 
   if (validation.data.accounting_framework !== undefined) {
     // Only AB can opt in to K3; EF stays on the simpler EF rules and never

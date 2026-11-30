@@ -36,10 +36,16 @@ ALTER TABLE public.companies
 COMMENT ON COLUMN public.companies.ledger_currency IS
   'ISO 4217 currency the ledger is kept in: the unit of journal_entry_lines.debit_amount / credit_amount. SEK by default; changeable only while the company has no journal entry, invoice or supplier invoice.';
 
+-- SECURITY DEFINER with a pinned search_path: the "has books" check must see
+-- every row of the company whatever the caller's RLS lets through (a member
+-- updating companies through PostgREST must not be able to hide an invoice from
+-- it), and the function must not be resolvable through a caller-controlled
+-- search_path. Only the trigger runs it: EXECUTE is revoked from everyone else.
 CREATE OR REPLACE FUNCTION public.companies_ledger_currency_locked_by_books()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = public
+SECURITY DEFINER
+SET search_path = public, pg_temp
 AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.journal_entries WHERE company_id = OLD.id)
@@ -48,12 +54,21 @@ BEGIN
     RAISE EXCEPTION 'LEDGER_CURRENCY_LOCKED: the ledger currency of a company with bookkeeping cannot change; it would relabel every amount in the books'
       USING ERRCODE = 'check_violation';
   END IF;
+  -- A company with a Swedish organisation number is a Swedish company: it
+  -- cannot be switched to another currency behind the creation rules (a
+  -- non-SEK company has no org number, VAT registration or F-skatt).
+  IF NEW.ledger_currency <> 'SEK' AND OLD.org_number IS NOT NULL THEN
+    RAISE EXCEPTION 'LEDGER_CURRENCY_LOCKED: a company with a Swedish organisation number keeps its books in SEK'
+      USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.companies_ledger_currency_locked_by_books() FROM PUBLIC;
+
 COMMENT ON FUNCTION public.companies_ledger_currency_locked_by_books() IS
-  'BEFORE UPDATE OF ledger_currency on companies: refuses a change once the company has a journal entry, an invoice or a supplier invoice.';
+  'BEFORE UPDATE OF ledger_currency on companies: refuses a change once the company has a journal entry, an invoice or a supplier invoice, and a switch away from SEK for a company with an organisation number.';
 
 DROP TRIGGER IF EXISTS companies_ledger_currency_locked_by_books ON public.companies;
 CREATE TRIGGER companies_ledger_currency_locked_by_books
@@ -61,5 +76,46 @@ CREATE TRIGGER companies_ledger_currency_locked_by_books
   FOR EACH ROW
   WHEN (OLD.ledger_currency IS DISTINCT FROM NEW.ledger_currency)
   EXECUTE FUNCTION public.companies_ledger_currency_locked_by_books();
+
+-- A line that carries no foreign amount is labelled with the company's ledger
+-- currency instead of the column default 'SEK': journal_entry_lines.currency
+-- labels the document the line came from, and a plain line of a USD ledger is
+-- a USD one. Whatever wrote it (the engine, an RPC, the SIE import) gets the
+-- same label without every writer reading the company. A line that names
+-- another currency, or carries amount_in_currency, keeps its own label. SEK
+-- ledgers (every existing company) are untouched: the function returns before
+-- changing anything for them.
+CREATE OR REPLACE FUNCTION public.journal_entry_lines_default_ledger_currency()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_ledger_currency text;
+BEGIN
+  IF (NEW.currency IS NULL OR NEW.currency = 'SEK') AND NEW.amount_in_currency IS NULL THEN
+    SELECT c.ledger_currency INTO v_ledger_currency
+      FROM public.journal_entries je
+      JOIN public.companies c ON c.id = je.company_id
+     WHERE je.id = NEW.journal_entry_id;
+    IF v_ledger_currency IS NOT NULL AND v_ledger_currency <> 'SEK' THEN
+      NEW.currency := v_ledger_currency;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.journal_entry_lines_default_ledger_currency() FROM PUBLIC;
+
+COMMENT ON FUNCTION public.journal_entry_lines_default_ledger_currency() IS
+  'BEFORE INSERT on journal_entry_lines: a line without a foreign amount gets the company ledger currency as its label (SEK ledgers unchanged).';
+
+DROP TRIGGER IF EXISTS journal_entry_lines_default_ledger_currency ON public.journal_entry_lines;
+CREATE TRIGGER journal_entry_lines_default_ledger_currency
+  BEFORE INSERT ON public.journal_entry_lines
+  FOR EACH ROW
+  EXECUTE FUNCTION public.journal_entry_lines_default_ledger_currency();
 
 NOTIFY pgrst, 'reload schema';

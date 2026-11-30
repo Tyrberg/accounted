@@ -52,7 +52,10 @@ export const GET = withCronContext('cron.recurring_invoices', async (_request, c
 
   const { data: due, error } = await supabase
     .from('recurring_invoice_schedules')
-    .select('*, items:recurring_invoice_schedule_items(*)')
+    // Recurring invoices are kronor invoicing (Swedish VAT, OCR): a company
+    // whose ledger is kept in another currency than SEK never sends them.
+    .select('*, items:recurring_invoice_schedule_items(*), company:companies!inner(ledger_currency)')
+    .eq('company.ledger_currency', 'SEK')
     .eq('status', 'active')
     .lte('next_run_date', todayStockholm)
 

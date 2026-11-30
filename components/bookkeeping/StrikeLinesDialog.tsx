@@ -1,5 +1,6 @@
 'use client'
 
+import { useLedgerCurrency } from '@/contexts/CompanyContext'
 import { useState, useEffect, useMemo } from 'react'
 import { useTranslations } from 'next-intl'
 import {
@@ -51,6 +52,7 @@ interface Props {
 export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrected }: Props) {
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
+  const ledgerCurrency = useLedgerCurrency()
   // The full chart (deactivated rows included) comes from the session cache
   // (lib/reference-data); only the static BAS catalogue is loaded per open,
   // and it is module-cached after the first time.
@@ -258,7 +260,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
               const struck = strikeIds.has(line.id)
               // FX lines carry conversion data replacements cannot reproduce;
               // the RPC rejects striking them, so the checkbox is disabled.
-              const isForeign = !!line.currency && line.currency !== 'SEK'
+              const isForeign = !!line.currency && line.currency !== 'SEK' && line.currency !== ledgerCurrency
               return (
                 <label
                   key={line.id}

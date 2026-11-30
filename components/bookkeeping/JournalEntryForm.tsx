@@ -1,5 +1,6 @@
 'use client'
 
+import { isKronaLedger } from '@/lib/currency/ledger-currency'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations, useLocale } from 'next-intl'
@@ -48,7 +49,7 @@ import { roundOre } from '@/lib/money'
 import { formatVoucher, resolveDefaultSeriesForSource, VOUCHER_SERIES_PRESETS } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolveFxLineSlot } from '@/lib/bookkeeping/fx-line-slot'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
-import { useCompany } from '@/contexts/CompanyContext'
+import { useCompany, useLedgerCurrency } from '@/contexts/CompanyContext'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import type { CreateJournalEntryLineInput, FiscalPeriod, JournalEntrySourceType, Currency, BookingTemplateLibrary, BookingTemplateCategory } from '@/types'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
@@ -243,7 +244,13 @@ export default function JournalEntryForm({
   // the account picker surface standard accounts the company hasn't activated
   // yet; picking one activates it at commit via the existing rail.
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
-  const [entryCurrency, setEntryCurrency] = useState<Currency>(initialCurrency ?? 'SEK')
+  // 'SEK' in this form means "the ledger currency, no foreign amount": the
+  // exchange-rate machinery below converts a foreign currency INTO kronor. On a
+  // ledger kept in another currency (companies.ledger_currency) there is no
+  // kronor to convert to, so foreign-currency entry is off there: the selector
+  // is hidden and the entry is always a plain ledger-currency one.
+  const kronaLedger = isKronaLedger(useLedgerCurrency())
+  const [entryCurrency, setEntryCurrency] = useState<Currency>(kronaLedger ? (initialCurrency ?? 'SEK') : 'SEK')
   const [exchangeRate, setExchangeRate] = useState(initialExchangeRate != null ? String(initialExchangeRate) : '')
   const [isFetchingRate, setIsFetchingRate] = useState(false)
   const [foreignAmount, setForeignAmount] = useState(initialForeignAmount != null ? String(initialForeignAmount) : '')
@@ -1493,7 +1500,7 @@ export default function JournalEntryForm({
               )}
             </span>
           )}
-          <div className="flex items-center gap-2">
+          {kronaLedger && <div className="flex items-center gap-2">
             <Label className="text-xs text-muted-foreground">{t('currency')}</Label>
             <Select value={entryCurrency} onValueChange={(v) => {
               setEntryCurrency(v as Currency)
@@ -1511,7 +1518,7 @@ export default function JournalEntryForm({
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </div>}
           {!embedded && !showNotes && !notes && (
             <button
               type="button"
