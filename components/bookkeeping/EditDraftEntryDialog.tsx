@@ -1,5 +1,6 @@
 'use client'
 
+import { useLedgerCurrency } from '@/contexts/CompanyContext'
 import { useTranslations } from 'next-intl'
 import {
   Dialog,
@@ -26,6 +27,7 @@ interface Props {
  */
 export default function EditDraftEntryDialog({ entry, open, onOpenChange, onUpdated }: Props) {
   const t = useTranslations('bookkeeping')
+  const ledgerCurrency = useLedgerCurrency()
 
   const sortedLines = ((entry.lines || []) as JournalEntryLine[])
     .slice()
@@ -41,7 +43,7 @@ export default function EditDraftEntryDialog({ entry, open, onOpenChange, onUpda
     debit_amount: Number(l.debit_amount) > 0 ? String(l.debit_amount) : '',
     credit_amount: Number(l.credit_amount) > 0 ? String(l.credit_amount) : '',
     line_description: l.line_description || '',
-    currency: l.currency && l.currency !== 'SEK' ? l.currency : undefined,
+    currency: l.currency && l.currency !== 'SEK' && l.currency !== ledgerCurrency ? l.currency : undefined,
     amount_in_currency: l.amount_in_currency ?? undefined,
     exchange_rate: l.exchange_rate ?? undefined,
     tax_code: l.tax_code ?? undefined,
@@ -51,7 +53,7 @@ export default function EditDraftEntryDialog({ entry, open, onOpenChange, onUpda
 
   // Hydrate the form's currency picker + FX fields from the stored FX line so
   // a EUR draft is displayed as EUR instead of silently reading SEK.
-  const fxLine = sortedLines.find((l) => l.currency && l.currency !== 'SEK')
+  const fxLine = sortedLines.find((l) => l.currency && l.currency !== 'SEK' && l.currency !== ledgerCurrency)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

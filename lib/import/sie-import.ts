@@ -1416,10 +1416,10 @@ export async function importVouchers(
       account_id: accountIdMap.get(line.account_number) || null,
       debit_amount: line.debit_amount,
       credit_amount: line.credit_amount,
-      // Not the file's currency: journal_entry_lines.currency labels the SOURCE
-      // document, and every reader here treats anything but 'SEK' as a foreign
-      // amount needing an exchange rate. The ledger amounts are already in the
-      // company's ledger currency (a file in another currency is refused).
+      // The column default. The database labels a line that carries no foreign
+      // amount with the company's ledger currency (trigger
+      // journal_entry_lines_default_ledger_currency), and a file in another
+      // currency than the ledger is refused above, so no writer needs to.
       currency: 'SEK',
       line_description: line.line_description,
       sort_order: lineIndex,
