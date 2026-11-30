@@ -21,6 +21,7 @@ import {
   findNextPeriod,
 } from './period-service'
 import { generateResultAppropriation } from './result-appropriation-service'
+import { getLedgerCurrency, isKronaLedger } from '@/lib/currency/ledger-currency'
 import {
   previewCurrencyRevaluation,
   executeCurrencyRevaluation,
@@ -254,6 +255,11 @@ export async function validateYearEndReadiness(
     warnings.push('Inga bokförda verifikationer i perioden')
   }
 
+  // A company that keeps its ledger in another currency than SEK has no
+  // kronor to revalue to: the revaluation (against Riksbanken's SEK rates,
+  // ÅRL 4 kap. 13 §) and its readiness check apply to kronor ledgers only.
+  const kronaLedger = isKronaLedger(await getLedgerCurrency(supabase, companyId))
+
   // Check: foreign-currency items open on balansdagen (ÅRL 4 kap. 13 §).
   //
   // Only a revaluation dated ON balansdagen discharges the duty. The previous
@@ -261,7 +267,9 @@ export async function validateYearEndReadiness(
   // so one interim run (a June month-end revaluation) silenced the check for
   // every item still outstanding on 31 December: "we already did one, so stop
   // looking". An interim revaluation says nothing about the balansdagen value.
-  const { count: balansdagenRevalCount } = await supabase
+  const { count: balansdagenRevalCount } = !kronaLedger
+    ? { count: 0 }
+    : await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
     .eq('company_id', companyId)
@@ -275,7 +283,9 @@ export async function validateYearEndReadiness(
   // runs the revaluation itself in step 2. Escalating would block a close that
   // the very next step performs.
   try {
-    const openFx = await countOpenFxItemsAtBalansdagen(supabase, companyId, period.period_end)
+    const openFx = kronaLedger
+      ? await countOpenFxItemsAtBalansdagen(supabase, companyId, period.period_end)
+      : { unconverted: 0, revaluable: 0 }
 
     // Loudest case first. A row with no exchange_rate is invisible to the
     // revaluation: previewCurrencyRevaluation partitions it into
@@ -559,8 +569,9 @@ export async function previewYearEndClosing(
     .eq('company_id', companyId)
     .single()
 
+  const kronaLedger = isKronaLedger(await getLedgerCurrency(supabase, companyId))
   let currencyRevaluation = null
-  if (periodData) {
+  if (periodData && kronaLedger) {
     const revalPreview = await previewCurrencyRevaluation(
       supabase,
       companyId,
@@ -584,8 +595,10 @@ export async function previewYearEndClosing(
   const hasTaxAccount = resultAccountSummary.some(
     (a) => a.account_number.startsWith('89') && a.account_number !== '8999'
   )
+  // Bolagsskatt is Swedish: a company on another currency than SEK files no
+  // Swedish return, so the year-end close neither computes nor warns about it.
   const bolagsskattMissing =
-    closingAccount === '2099' && netResult > ORE_TOLERANCE && !hasTaxAccount
+    kronaLedger && closingAccount === '2099' && netResult > ORE_TOLERANCE && !hasTaxAccount
 
   return {
     netResult,
@@ -639,14 +652,14 @@ export async function executeYearEndClosing(
 
   // 2. Execute currency revaluation BEFORE closing entry
   //    Revaluation posts to 3960/7960 (class 3/7 result accounts) which
-  //    the closing entry then zeros out.
-  const revaluationResult = await executeCurrencyRevaluation(
-    supabase,
-    companyId,
-    period.period_end,
-    fiscalPeriodId,
-    userId
-  )
+  //    the closing entry then zeros out. Kronor ledgers only: a company that
+  //    keeps its books in another currency has no SEK to revalue to, and the
+  //    year-end close there is just the result close to 2099 and the omföring
+  //    to 2098 (no Swedish tax is computed or posted by this service).
+  const kronaLedger = isKronaLedger(await getLedgerCurrency(supabase, companyId))
+  const revaluationResult = kronaLedger
+    ? await executeCurrencyRevaluation(supabase, companyId, period.period_end, fiscalPeriodId, userId)
+    : null
 
   // 3. Get closing preview (now includes revaluation effects in trial balance)
   const preview = await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId)
