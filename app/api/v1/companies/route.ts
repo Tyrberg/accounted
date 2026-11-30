@@ -82,6 +82,7 @@ const CreatedCompany = z.object({
   vat_registered: z.boolean(),
   moms_period: z.enum(['monthly', 'quarterly', 'yearly']).nullable(),
   accounting_method: z.enum(['accrual', 'cash']),
+  ledger_currency: z.string(),
   fiscal_period: z.object({ start_date: z.string(), end_date: z.string(), name: z.string() }),
   team_id: z.string().uuid().nullable(),
 })
@@ -108,6 +109,7 @@ registerEndpoint({
     'Not idempotent, and Idempotency-Key is not honoured on this company-less route: a retry after a network failure creates a second company. List GET /api/v1/companies before retrying.',
     'org_number is required for a VAT-registered company (the invoice momsregistreringsnummer derives from it), and f_skatt must be stated explicitly: F-skatt approval is never assumed.',
     'accounting_method may be omitted: it then defaults by form (aktiebolag accrual, enskild firma cash) and the response shows the resolved value. The cash default is only legal when turnover normally stays under 3 MSEK (BFL 4 kap 4 §): send accrual explicitly for a larger enskild firma.',
+    'ledger_currency (ISO 4217, default SEK) is for a company outside Sweden that keeps its books in its own currency: amounts are labelled in it, never converted. It is fixed at creation (it cannot change once there is a verifikat). A company on another currency than SEK must send vat_registered false and f_skatt false and omit org_number, and gets no Swedish tax deadlines and no VAT, AGI, INK2 or Skatteverket features. Bring its books with a SIE file whose #VALUTA matches.',
   ],
   example: {
     request: {
@@ -189,6 +191,7 @@ export const POST = withApiV1('companies.create', async (request, ctx) => {
     vat_registered: setup.vat_registered,
     moms_period: setup.vat_registered ? setup.moms_period ?? null : null,
     accounting_method: plan.resolved.accountingMethod,
+    ledger_currency: plan.input.ledgerCurrency ?? 'SEK',
     fiscal_period: {
       start_date: plan.fiscalPeriod.startDate,
       end_date: plan.fiscalPeriod.endDate,

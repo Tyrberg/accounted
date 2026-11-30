@@ -56,6 +56,38 @@ describe('GET /api/company/current', () => {
 })
 
 describe('PATCH /api/company/current', () => {
+  it('sets the ledger currency while the company has no books', async () => {
+    enqueue({ data: null, error: null })
+    enqueue({ data: { id: 'company-1', ledger_currency: 'USD' } })
+
+    const req = createMockRequest('/api/company/current', { method: 'PATCH', body: { ledger_currency: 'USD' } })
+    const { status, body } = await parseJsonResponse<{ data: { ledger_currency: string } }>(await PATCH(req, routeParams))
+
+    expect(status).toBe(200)
+    expect(body.data.ledger_currency).toBe('USD')
+  })
+
+  it('answers 409 when the database refuses the ledger currency because there are books', async () => {
+    enqueue({ data: null, error: { message: 'LEDGER_CURRENCY_LOCKED: the ledger currency of a company with bookkeeping cannot change' } })
+
+    const req = createMockRequest('/api/company/current', { method: 'PATCH', body: { ledger_currency: 'USD' } })
+    const { status, body } = await parseJsonResponse<{ code: string }>(await PATCH(req, routeParams))
+
+    expect(status).toBe(409)
+    expect(body.code).toBe('LEDGER_CURRENCY_LOCKED')
+  })
+
+  it('rejects a malformed ledger currency with 400 and a currency sent with a framework', async () => {
+    const bad = createMockRequest('/api/company/current', { method: 'PATCH', body: { ledger_currency: 'usd' } })
+    expect((await PATCH(bad, routeParams)).status).toBe(400)
+
+    const mixed = createMockRequest('/api/company/current', {
+      method: 'PATCH',
+      body: { ledger_currency: 'USD', accounting_framework: 'k2' },
+    })
+    expect((await PATCH(mixed, routeParams)).status).toBe(400)
+  })
+
   it('rejects K3 for enskild firma with 400', async () => {
     enqueue({ data: { entity_type: 'enskild_firma' } })
 
