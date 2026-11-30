@@ -10,6 +10,14 @@ import {
 } from '../deadline-generator'
 import type { CompanySettingsForDeadlines } from '../deadline-config'
 
+// The generator reads the company's ledger currency once (SEK here): the
+// recording mock below is not table-aware, so the loader is stubbed. The USD
+// behaviour is covered in deadline-generator-ledger-currency.test.ts.
+vi.mock('@/lib/currency/ledger-currency', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/currency/ledger-currency')>()),
+  getLedgerCurrency: vi.fn().mockResolvedValue('SEK'),
+}))
+
 const SETTINGS: CompanySettingsForDeadlines = {
   entity_type: 'aktiebolag',
   moms_period: 'monthly',

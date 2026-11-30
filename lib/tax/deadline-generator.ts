@@ -5,6 +5,7 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { getLedgerCurrency, isKronaLedger } from '@/lib/currency/ledger-currency'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
 
 const log = createLogger('deadline-generator')
@@ -272,6 +273,23 @@ export async function generateTaxDeadlinesForUser(
   settings: CompanySettingsForDeadlines,
   years: number[] = []
 ): Promise<{ created: number; deleted: number }> {
+  // The deadlines are Skatteverket's (moms, AGI, INK2): a company that keeps
+  // its books in another currency than SEK is not one of its filers. Every
+  // generation path (settings change, new-year run, nightly backfill) ends
+  // here, so the one guard covers them all; rows an earlier run left are
+  // cleared (open ones only: a completed filing is history).
+  if (!isKronaLedger(await getLedgerCurrency(supabase, companyId))) {
+    const { error: clearError } = await supabase
+      .from('deadlines')
+      .delete()
+      .eq('company_id', companyId)
+      .eq('source', 'system')
+      .eq('deadline_type', 'tax')
+      .eq('is_completed', false)
+    if (clearError) log.error(`Could not clear tax deadlines for non-SEK company ${companyId}`, clearError)
+    return { created: 0, deleted: 0 }
+  }
+
   if (settings.tax_assessment_notices === undefined) {
     const notices = await fetchActiveTaxAssessmentNotices(supabase, companyId)
     settings = {
@@ -718,13 +736,26 @@ export function findSettingsMissingUpcomingDeadlines(
 // Paginate: PostgREST silently caps a plain .select() at 1000 rows, which
 // would leave companies beyond the cap without deadlines.
 async function fetchAllDeadlineSettings(supabase: SupabaseClient): Promise<DeadlineSettingsRow[]> {
-  return fetchAllRows<DeadlineSettingsRow>(({ from, to }) =>
+  const rows = await fetchAllRows<DeadlineSettingsRow>(({ from, to }) =>
     supabase
       .from('company_settings')
       .select(DEADLINE_SETTINGS_SELECT)
       .order('company_id', { ascending: true })
       .range(from, to),
   )
+  // Companies on another ledger currency than SEK are not Skatteverket filers:
+  // leave them out of the new-year run and the repair loop altogether.
+  const foreign = await fetchAllRows<{ id: string }>(({ from, to }) =>
+    supabase
+      .from('companies')
+      .select('id')
+      .neq('ledger_currency', 'SEK')
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  if (foreign.length === 0) return rows
+  const skip = new Set(foreign.map((c) => c.id))
+  return rows.filter((r) => !skip.has(r.company_id))
 }
 
 /**
