@@ -4,6 +4,7 @@ import {
   startAuthorization,
   getASPSPs,
   getPreferredAuthMethodDetails,
+  getMaxConsentValidity,
   deleteSession,
   isSandboxMode,
   SessionExpiredError,
@@ -392,11 +393,12 @@ export const enableBankingExtension: Extension = {
           // error. Only hidden methods applicable to this psu_type are pinned;
           // banks whose decoupled method is visible (e.g. Lunar) get undefined
           // so their own working default flow runs untouched.
-          const preferredMethod = await getPreferredAuthMethodDetails(
-            resolvedAspspName,
-            resolvedAspspCountry,
-            psuType
-          )
+          // The bank's consent-validity limit is looked up in parallel, so the
+          // connect path adds no latency; unknown keeps the 90-day default.
+          const [preferredMethod, maxConsentValidity] = await Promise.all([
+            getPreferredAuthMethodDetails(resolvedAspspName, resolvedAspspCountry, psuType),
+            getMaxConsentValidity(resolvedAspspName, resolvedAspspCountry, psuType),
+          ])
           const authMethod = preferredMethod?.name
 
           log.info('[enable-banking] Starting bank connection', {
@@ -606,7 +608,8 @@ export const enableBankingExtension: Extension = {
               oauthState,
               psuType,
               authMethod,
-              companyId
+              companyId,
+              maxConsentValidity
             )
 
             // Record the bank's authorization_id for audit/traceability. The
@@ -640,7 +643,8 @@ export const enableBankingExtension: Extension = {
             oauthState,
             psuType,
             authMethod,
-            companyId
+            companyId,
+            maxConsentValidity
           )
 
           const { data: connection, error } = await supabase
