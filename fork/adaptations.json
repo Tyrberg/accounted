@@ -383,6 +383,429 @@
         }
       ],
       "branch": "main"
+    },
+    {
+      "id": "fork-decision-log",
+      "tier": 2,
+      "summary": "The root DECISIONS.md carries decision lines written by fork changes.",
+      "why": "Every fork feature that follows CLAUDE.md appends to the root decision log, so the file differs from upstream for as long as the fork carries any change. Upstream merges append-only lines here, so conflicts are line-local. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "DECISIONS.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "DECISIONS.md",
+          "pattern": "^\\[2026-09-21\\] Extracted submitAnswer function from PostAnswerPanel",
+          "reason": "The fork decision lines are gone, which means a merge replaced the log with upstream's copy."
+        }
+      ]
+    },
+    {
+      "id": "private-info-gate",
+      "tier": 2,
+      "summary": "CI gate that scans every PR diff for private information, plus the scrubbing and rule text that came with it.",
+      "why": "The fork is public and carries customer-adjacent work, so a gate with checksum patterns and an out-of-repo denylist stops real names and numbers from landing. The same change scrubbed fixtures and comments and wrote the rule into CLAUDE.md and AGENTS.md. Upstream has a different exposure, so it is not offered there. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        ".github/private-info-allowlist.txt",
+        ".github/workflows/core-build.yml",
+        ".github/workflows/docker-image-scan.yml",
+        ".gitignore",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "app/api/suppliers/[id]/__tests__/route.test.ts",
+        "extensions/general/push-notifications/__tests__/payload-builders.test.ts",
+        "lib/providers/visma/__tests__/mapper-payment-status.test.ts",
+        "lib/providers/visma/mapper.ts",
+        "lib/reports/__tests__/vat-filing-gate.test.ts",
+        "package.json",
+        "scripts/__tests__/check-private-info.test.ts",
+        "scripts/check-private-info.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "scripts/check-private-info.ts",
+          "pattern": "Scans git diff for private information patterns",
+          "reason": "The private-info scanner is gone, so PR diffs to the public fork are no longer checked."
+        },
+        {
+          "kind": "local-contains",
+          "path": "package.json",
+          "pattern": "\"check:private-info\": \"tsx scripts/check-private-info.ts\"",
+          "reason": "The npm entry the CI job and CLAUDE.md call is gone."
+        }
+      ]
+    },
+    {
+      "id": "company-move-proposal",
+      "tier": 2,
+      "summary": "Create a company through the shared creation path and propose which posted verifikat in other companies belong to it.",
+      "why": "An operator workflow for moving a company's books into this instance: a script that uses the same creation path as the API, a personal-team default, and a read-only proposal of candidate verifikat. Nothing is moved automatically. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "lib/company-move/__tests__/candidates.test.ts",
+        "lib/company-move/__tests__/personal-team.test.ts",
+        "lib/company-move/candidates.ts",
+        "lib/company-move/linked.ts",
+        "lib/company-move/personal-team.ts",
+        "scripts/create-company.ts",
+        "scripts/propose-company-move.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/company-move/personal-team.ts",
+          "pattern": "The team a company is attached to when no team id is given",
+          "reason": "The personal-team default is gone, so a created company may land without a team."
+        },
+        {
+          "kind": "local-contains",
+          "path": "scripts/create-company.ts",
+          "pattern": "createCompanyCore",
+          "reason": "The company script no longer uses the shared creation path."
+        }
+      ]
+    },
+    {
+      "id": "invoice-inbox-mail-intake",
+      "tier": 2,
+      "summary": "Supplier invoices mailed to the company inbox address reach the document inbox with attachment and due date.",
+      "why": "Documents the mail intake for the invoice-inbox extension and tests that the mailed attachment and due date carry over to the supplier invoice. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "docs/INVOICE_INBOX_EMAIL.md",
+        "extensions/general/invoice-inbox/__tests__/convert-route.test.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "docs/INVOICE_INBOX_EMAIL.md",
+          "pattern": "^# Fakturainkorg via mejl",
+          "reason": "The mail intake documentation is gone."
+        }
+      ]
+    },
+    {
+      "id": "underlagsjakt-export-schema-doc",
+      "tier": 2,
+      "summary": "The contract for the Underlagsjakt export and answer files.",
+      "why": "The extension itself is declared in underlagsjakt-extension; this is its schema document, which lives under docs/. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "docs/underlagsjakt-export-schema.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "docs/underlagsjakt-export-schema.md",
+          "pattern": "^# Underlagsjakt Export Schema",
+          "reason": "The export schema contract is gone."
+        }
+      ]
+    },
+    {
+      "id": "vitest-include-tsx",
+      "tier": 2,
+      "summary": "Vitest also collects *.test.tsx files.",
+      "why": "Component tests were written as .tsx and were never collected, so a panel test passed without rendering anything. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "vitest.config.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "vitest.config.ts",
+          "pattern": "'\\*\\*/\\*\\.test\\.tsx'",
+          "reason": "Vitest no longer collects .tsx tests, so component tests silently stop running."
+        }
+      ]
+    },
+    {
+      "id": "invoice-issuance-open-period",
+      "tier": 2,
+      "summary": "Invoices are not issued unbooked when the fiscal period is missing or locked.",
+      "why": "Issuing an invoice whose date falls in a missing or locked period used to leave it sent but unbooked. Every send path now resolves an open period first through one lookup shared with the engine. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "app/api/invoices/[id]/mark-sent/__tests__/route.test.ts",
+        "app/api/invoices/[id]/mark-sent/route.ts",
+        "app/api/invoices/[id]/peppol/send/__tests__/route.test.ts",
+        "app/api/invoices/[id]/peppol/send/route.ts",
+        "app/api/invoices/[id]/send/__tests__/route.test.ts",
+        "app/api/invoices/[id]/send/route.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/__tests__/route.test.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/route.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/send/__tests__/route.test.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts",
+        "lib/bookkeeping/engine.ts",
+        "lib/bookkeeping/fiscal-period-lookup.ts",
+        "lib/errors/structured-errors.ts",
+        "lib/invoices/__tests__/issuance-period.test.ts",
+        "lib/invoices/__tests__/issue-and-book-invoice.test.ts",
+        "lib/invoices/__tests__/recurring-schedule-service.test.ts",
+        "lib/invoices/issuance-period.ts",
+        "lib/invoices/issue-and-book-invoice.ts",
+        "lib/invoices/recurring-schedule-service.ts",
+        "lib/pending-operations/__tests__/executors.test.ts",
+        "lib/pending-operations/commit.ts",
+        "skills/accounted-api/references/invoices.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/invoices/issuance-period.ts",
+          "pattern": "lookupOpenFiscalPeriod",
+          "reason": "The issuance period check is gone, so an invoice can again be sent without a booking."
+        },
+        {
+          "kind": "local-contains",
+          "path": "lib/bookkeeping/engine.ts",
+          "pattern": "from './fiscal-period-lookup'",
+          "reason": "The engine no longer shares the open-period lookup with the invoice send paths."
+        }
+      ]
+    },
+    {
+      "id": "locked-period-document-attach",
+      "tier": 2,
+      "summary": "Audited attach of underlag to a verifikat in a locked period, with its history in the UI and behandlingshistorik.",
+      "why": "BFL requires the underlag to be kept with the verifikat, also when it arrives after the period is locked. The attach is a narrow audited RPC that changes no entry, shown on the entry page and in behandlingshistorik. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "app/(dashboard)/bookkeeping/[id]/page.tsx",
+        "app/api/bookkeeping/journal-entries/[id]/locked-attach-log/__tests__/route.test.ts",
+        "app/api/bookkeeping/journal-entries/[id]/locked-attach-log/route.ts",
+        "app/api/v1/companies/[companyId]/journal-entries/[id]/locked-period-attachments/__tests__/route.test.ts",
+        "app/api/v1/companies/[companyId]/journal-entries/[id]/locked-period-attachments/route.ts",
+        "components/bookkeeping/LockedAttachHistory.tsx",
+        "components/bookkeeping/__tests__/locked-attach-history.test.tsx",
+        "lib/api/schemas.ts",
+        "lib/api/v1/__tests__/__snapshots__/spec-snapshot.test.ts.snap",
+        "lib/api/v1/load-routes.ts",
+        "lib/auth/scopes.ts",
+        "lib/core/documents/__tests__/document-service.test.ts",
+        "lib/core/documents/document-service.ts",
+        "lib/docs/content/changelog.ts",
+        "lib/reports/__tests__/behandlingshistorik.test.ts",
+        "lib/reports/behandlingshistorik.ts",
+        "supabase/migrations/20261116120000_attach_document_locked_period_entry.sql",
+        "tests/pg/attach-document-locked-period.pg.test.ts",
+        "types/index.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/reports/behandlingshistorik.ts",
+          "pattern": "case 'LOCKED_PERIOD_ATTACH'",
+          "reason": "Locked-period attaches no longer appear in behandlingshistorik."
+        },
+        {
+          "kind": "local-contains",
+          "path": "components/bookkeeping/LockedAttachHistory.tsx",
+          "pattern": "DetailSection",
+          "reason": "The attach history on the entry page is gone."
+        }
+      ]
+    },
+    {
+      "id": "operational-report-pdfs",
+      "tier": 2,
+      "summary": "v1 PDF routes for resultatrapport and balansrapport, with class 7 split into its own heading.",
+      "why": "The operator needs the operational reports as PDFs through the API. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        ".claude/rules/api-routes.md",
+        "app/api/v1/companies/[companyId]/reports/__tests__/reports-pdf.test.ts",
+        "app/api/v1/companies/[companyId]/reports/balance-sheet/pdf/route.ts",
+        "app/api/v1/companies/[companyId]/reports/balansrapport/pdf/route.ts",
+        "app/api/v1/companies/[companyId]/reports/income-statement/pdf/route.ts",
+        "app/api/v1/companies/[companyId]/reports/resultatrapport/pdf/route.ts",
+        "lib/reports/__tests__/dimension-pnl.test.ts",
+        "lib/reports/__tests__/operational-report-pdf-template.test.ts",
+        "lib/reports/__tests__/resultatrapport.test.ts",
+        "lib/reports/dimension-pnl.ts",
+        "lib/reports/operational-report-pdf-template.tsx",
+        "lib/reports/pnl-groups.ts",
+        "lib/reports/resultatrapport.ts",
+        "skills/accounted-api/SKILL.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/reports/operational-report-pdf-template.tsx",
+          "pattern": "group\\.class_label",
+          "reason": "The operational report PDF template no longer renders class groups."
+        }
+      ]
+    },
+    {
+      "id": "vat-ruta-08-and-unmapped-revenue",
+      "tier": 2,
+      "summary": "Ruta 08 from BAS 3913, revenue that reaches no ruta is named, and a warning when output VAT exceeds the base.",
+      "why": "Rent with frivillig skattskyldighet was missing from the momsdeklaration and revenue on unmapped accounts disappeared silently. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "app/api/v1/companies/[companyId]/reports/__tests__/reports.test.ts",
+        "app/api/v1/companies/[companyId]/reports/vat-declaration/route.ts",
+        "components/reports/views/index.tsx",
+        "extensions/general/mcp-server/__tests__/vat-close-check-completeness.test.ts",
+        "extensions/general/mcp-server/__tests__/vat-declaration-validate-completeness.test.ts",
+        "extensions/general/mcp-server/server.ts",
+        "lib/reports/__tests__/vat-declaration-checks.test.ts",
+        "lib/reports/__tests__/vat-declaration.test.ts",
+        "lib/reports/__tests__/vat-revenue-accounts.test.ts",
+        "lib/reports/vat-declaration-checks.ts",
+        "lib/reports/vat-declaration.ts",
+        "lib/reports/vat-revenue-accounts.ts",
+        "lib/vat/__tests__/account-vat-treatment.test.ts",
+        "lib/vat/__tests__/moms-box-mapping.test.ts",
+        "lib/vat/account-vat-treatment.ts",
+        "lib/vat/moms-box-mapping.ts",
+        "skills/accounted-api/references/reports.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/vat/moms-box-mapping.ts",
+          "pattern": "'3913': '08'",
+          "reason": "BAS 3913 no longer maps to ruta 08."
+        },
+        {
+          "kind": "local-contains",
+          "path": "lib/reports/vat-revenue-accounts.ts",
+          "pattern": "Class 3 accounts this resolution cannot classify",
+          "reason": "Revenue that reaches no ruta is no longer named."
+        }
+      ]
+    },
+    {
+      "id": "dimension-retag-closed-period-restore",
+      "tier": 2,
+      "summary": "Retag with expected dimensions and an audited restore of lost dimension tags in closed periods.",
+      "why": "The application part is declared through other changes in the same files; this covers the migration and its pg test. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "supabase/migrations/20261122120000_retag_expected_dimensions_and_closed_period_restore.sql",
+        "tests/pg/dimension-retag-expected.pg.test.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "supabase/migrations/20261122120000_retag_expected_dimensions_and_closed_period_restore.sql",
+          "pattern": "Dimension retag",
+          "reason": "The dimension retag migration is gone or rewritten."
+        }
+      ]
+    },
+    {
+      "id": "v1-bank-import-settlement-account",
+      "tier": 2,
+      "summary": "v1 bank import binds rows to a settlement account.",
+      "why": "Imported bank rows were not bound to a bank account, so they could not be reconciled. The route now resolves the cash account before any write. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "app/api/v1/companies/[companyId]/imports/bank/__tests__/route.test.ts",
+        "app/api/v1/companies/[companyId]/imports/bank/route.ts",
+        "lib/docs/content/cookbook/ingest-bank-transactions.ts",
+        "lib/transactions/__tests__/ingest.test.ts",
+        "skills/accounted-api/references/banking.md"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "app/api/v1/companies/[companyId]/imports/bank/route.ts",
+          "pattern": "settlement_account",
+          "reason": "The v1 bank import no longer resolves a settlement account."
+        }
+      ]
+    },
+    {
+      "id": "enable-banking-no-merchant-label",
+      "tier": 2,
+      "summary": "Card purchases without merchant data get a label and are routed to the receipt flow.",
+      "why": "Some bank card rows arrive with no merchant or remittance text and were shown blank and missed by the receipt flow. A backfill migration labels existing rows. Declared 2026-12-04 from git diff --name-only upstream/main...HEAD, after four weekly runs exited 2 on undeclared drift for changes that were merged to the fork on purpose.",
+      "paths": [
+        "app/api/extensions/enable-banking/sync/cron/route.ts",
+        "extensions/general/enable-banking/__tests__/sync-connector-mode.test.ts",
+        "extensions/general/enable-banking/index.ts",
+        "extensions/general/enable-banking/lib/__tests__/api-client.test.ts",
+        "extensions/general/enable-banking/lib/__tests__/sync.test.ts",
+        "extensions/general/enable-banking/lib/api-client.ts",
+        "extensions/general/enable-banking/lib/sync.ts",
+        "extensions/general/enable-banking/lib/transaction-label.ts",
+        "extensions/general/enable-banking/lib/trigger-sync.ts",
+        "lib/transactions/__tests__/external-id.test.ts",
+        "lib/transactions/__tests__/purchases-without-underlag.test.ts",
+        "lib/transactions/external-id.ts",
+        "lib/transactions/purchases-without-underlag.ts",
+        "supabase/migrations/20261115120000_svea_no_merchant_label_backfill.sql",
+        "tests/pg/svea-no-merchant-label-backfill.pg.test.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "extensions/general/enable-banking/lib/transaction-label.ts",
+          "pattern": "NO_MERCHANT_DESCRIPTION",
+          "reason": "The no-merchant label is gone, so such rows show blank again."
+        }
+      ]
     }
   ]
 }
