@@ -1014,6 +1014,7 @@ export default function NewSupplierInvoiceForm({
         currency={watchedCurrency}
         exchangeRate={parseFloat(watchedExchangeRate)}
         idPrefix={idPrefix}
+        invoiceDate={watchedInvoiceDate}
         value={{
           start: item.accrual_period_start ?? '',
           end: item.accrual_period_end ?? '',
