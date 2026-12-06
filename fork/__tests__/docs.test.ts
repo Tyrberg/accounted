@@ -163,7 +163,7 @@ describe('the fork sync crontab in fork/README.md section 5', () => {
     expect(block.scheduleLines[0]).toContain('fork/cli.ts sync')
   })
 
-  // TESTÄNDRING passes the alert repo and heartbeat through the crontab environment: the alert repo has issues disabled and the public fork must not carry alarm text, so the alert channel is now the Bryggan card webhook, loaded from an env file on the box because its URL is a credential; the scenario (an alert channel plus a heartbeat reach the run) is unchanged.
+  // TESTÄNDRING passes the alert repo and heartbeat through the crontab environment: the alert repo has issues disabled and the public fork must not carry alarm text, so the alert channel is now the operator card webhook, loaded from an env file on the box because its URL is a credential; the scenario (an alert channel plus a heartbeat reach the run) is unchanged.
   it('passes the alert webhook and heartbeat to the run', () => {
     // Both are documented in section 5 as the way the run makes noise; an
     // example that omits them ships a routine that alarms nowhere.
