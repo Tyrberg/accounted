@@ -4,12 +4,14 @@
  *
  * Usage:
  *   npx tsx fork/cli.ts verify                     offline: manifest + our tree
- *   npx tsx fork/cli.ts sync [--upstream-gates]    the weekly routine
+ *   npx tsx fork/cli.ts sync [--upstream-gates] [--sync-pr]   the weekly routine
  *   npx tsx fork/cli.ts status                     is the schedule alive?
  *
  * Flags:
  *   --upstream-gates   also run the gates in a scratch worktree at upstream's tip
  *   --skip-gates       anchors and drift only
+ *   --sync-pr          build the sync branch, open or refresh its PR, and write
+ *                      fork/state/status.json (sync only; needs the gates)
  *   --json             emit the machine-readable outcome instead of the report
  *
  * Exit codes are documented in fork/sync.ts. An unknown flag is a usage error
@@ -41,7 +43,7 @@ export function parseArgs(argv: readonly string[]): SyncOptions {
     throw new UsageError(`unknown command "${mode}": expected verify, sync or status`)
   }
 
-  const options: SyncOptions = { mode, upstreamGates: false, skipGates: false, json: false }
+  const options: SyncOptions = { mode, upstreamGates: false, skipGates: false, json: false, syncPr: false }
   for (const flag of flags) {
     switch (flag) {
       case '--upstream-gates':
@@ -53,6 +55,9 @@ export function parseArgs(argv: readonly string[]): SyncOptions {
       case '--json':
         options.json = true
         break
+      case '--sync-pr':
+        options.syncPr = true
+        break
       default:
         throw new UsageError(`unknown flag "${flag}"`)
     }
@@ -61,8 +66,13 @@ export function parseArgs(argv: readonly string[]): SyncOptions {
   if (options.upstreamGates && options.skipGates) {
     throw new UsageError('--upstream-gates and --skip-gates contradict each other')
   }
-  if (mode !== 'sync' && (options.upstreamGates || options.skipGates)) {
-    throw new UsageError(`--upstream-gates and --skip-gates only apply to "sync", not "${mode}"`)
+  if (mode !== 'sync' && (options.upstreamGates || options.skipGates || options.syncPr)) {
+    throw new UsageError(`--upstream-gates, --skip-gates and --sync-pr only apply to "sync", not "${mode}"`)
+  }
+  if (options.syncPr && options.skipGates) {
+    // The sync branch is only pushed after its gates pass, so skipping them
+    // would mean a PR that nothing proved.
+    throw new UsageError('--sync-pr and --skip-gates contradict each other: the sync branch is pushed only after its gates pass')
   }
 
   return options
