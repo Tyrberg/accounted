@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  accrualCoversOnlyInvoiceMonth,
   computeInstallmentAmounts,
   computeInstallments,
   countCalendarMonths,
   dayAfter,
   firstOfMonth,
+  invoiceMonthOnlyAccrualRows,
   listCalendarMonths,
   maxIsoDate,
 } from '@/lib/bookkeeping/accruals/compute'
@@ -111,5 +113,27 @@ describe('maxIsoDate / dayAfter', () => {
     expect(dayAfter('2026-02-28')).toBe('2026-03-01')
     expect(dayAfter('2028-02-28')).toBe('2028-02-29')
     expect(dayAfter('2026-06-14')).toBe('2026-06-15')
+  })
+})
+
+describe('accrualCoversOnlyInvoiceMonth', () => {
+  it('is true only when the whole period lies in the invoice month', () => {
+    expect(accrualCoversOnlyInvoiceMonth('2026-12-03', '2026-12-01', '2026-12-31')).toBe(true)
+    expect(accrualCoversOnlyInvoiceMonth('2026-12-03', '2027-01-01', '2027-01-31')).toBe(false)
+    expect(accrualCoversOnlyInvoiceMonth('2026-12-03', '2026-12-01', '2027-01-31')).toBe(false)
+    expect(accrualCoversOnlyInvoiceMonth('2026-12-03', '2026-11-01', '2026-12-31')).toBe(false)
+  })
+})
+
+describe('invoiceMonthOnlyAccrualRows', () => {
+  it('returns the indexes of rows whose period lies only in the invoice month', () => {
+    expect(
+      invoiceMonthOnlyAccrualRows('2026-12-03', [
+        { accrual_period_start: '2027-01-01', accrual_period_end: '2027-01-31' },
+        {},
+        { accrual_period_start: '2026-12-01', accrual_period_end: '2026-12-31' },
+        { accrual_period_start: '2026-12-01', accrual_period_end: null },
+      ]),
+    ).toEqual([2])
   })
 })

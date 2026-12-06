@@ -106,6 +106,23 @@ const REVIEWED_OUTSIDE_FORK: Record<string, readonly string[]> = {
   'vitest-include-tsx': [
     'vitest.config.ts',
   ],
+  // Backport of upstream's periodisering period rule (1-120 months, refused
+  // when wholly in the invoice month), carried until the fork catches up.
+  'invoice-accrual-single-month': [
+    'components/bookkeeping/AccrualPeriodControl.tsx',
+    'components/invoices/InvoiceEditor.tsx',
+    'components/supplier-invoices/NewSupplierInvoiceForm.tsx',
+    'components/supplier-invoices/use-supplier-invoice-submit.ts',
+    'lib/api/__tests__/accrual-period-schema.test.ts',
+    'lib/api/schemas.ts',
+    'lib/bookkeeping/accruals/__tests__/compute.test.ts',
+    'lib/bookkeeping/accruals/compute.ts',
+    'lib/errors/structured-errors.ts',
+    'lib/invoices/__tests__/build-invoice-write-accrual-period.test.ts',
+    'lib/invoices/build-invoice-write.ts',
+    'messages/en.json',
+    'messages/sv.json',
+  ],
   'invoice-issuance-open-period': [
     'app/api/invoices/[id]/mark-sent/__tests__/route.test.ts',
     'app/api/invoices/[id]/mark-sent/route.ts',
