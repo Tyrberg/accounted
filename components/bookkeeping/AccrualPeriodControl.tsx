@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/select'
 import { formatCurrency } from '@/lib/utils'
 import {
+  accrualCoversOnlyInvoiceMonth,
   computeInstallmentAmounts,
   countCalendarMonths,
 } from '@/lib/bookkeeping/accruals/compute'
@@ -60,6 +61,7 @@ export default function AccrualPeriodControl({
   onRemove,
   idPrefix,
   entityType,
+  invoiceDate,
 }: {
   direction: AccrualDirection
   /** Net line amount (ex VAT), in `currency`: drives the preview and the K2 hint. */
@@ -77,6 +79,11 @@ export default function AccrualPeriodControl({
   onRemove: () => void
   idPrefix: string
   /**
+   * The invoice date on the form. A period lying only in its month is
+   * refused by the API (nothing would be deferred); the panel says so.
+   */
+  invoiceDate?: string | null
+  /**
    * Picks the regelverk the materiality hint cites: K1 (BFNAR 2006:1) for
    * enskild firma, K2 (BFNAR 2016:10) otherwise. Missing keeps the K2
    * wording (the historical default).
@@ -93,8 +100,10 @@ export default function AccrualPeriodControl({
     } else {
       try {
         const months = countCalendarMonths(value.start, value.end)
-        if (months < 2) {
-          previewInvalid = t('preview_min_months')
+        if (invoiceDate && accrualCoversOnlyInvoiceMonth(invoiceDate, value.start, value.end)) {
+          previewInvalid = t('invoice_month_only')
+        } else if (months === 1) {
+          preview = t('preview_one_month', { month: value.start.slice(0, 7) })
         } else if (amount > 0) {
           const amounts = computeInstallmentAmounts(amount, months)
           preview = t('preview', {
