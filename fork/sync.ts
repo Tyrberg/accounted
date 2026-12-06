@@ -33,6 +33,16 @@ import {
 } from './lib/git'
 import { runGates, runUpstreamGates, type FsProbe, type GateResult } from './lib/gates'
 import { ManifestError, parseManifest, type ForkManifest } from './lib/manifest'
+import {
+  parseStatus,
+  serializeStatus,
+  STATUS_PATH,
+  STATUS_SCHEMA_VERSION,
+  type ForkSyncStatus,
+  type StatusOutcome,
+} from './lib/status'
+import { findOpenSyncPr, runSyncBranch } from './lib/sync-pr'
+import { daysBetween, distanceAlarms, freezeReason } from './lib/window'
 
 export const MANIFEST_PATH = 'fork/adaptations.json'
 export const STATE_PATH = 'fork/state/last-sync.json'
@@ -83,6 +93,12 @@ export interface SyncOptions {
   /** Skip the gates entirely; anchors and drift only. */
   skipGates: boolean
   json: boolean
+  /**
+   * Build the sync branch, prove it and open or refresh its PR, and write
+   * fork/state/status.json. Off by default so a plain `sync` stays read-only
+   * apart from its own state files. Only the weekly schedule passes it.
+   */
+  syncPr?: boolean
 }
 
 export interface SyncOutcome {
@@ -358,6 +374,8 @@ export function runVerify(deps: SyncDeps, options: SyncOptions): SyncOutcome {
 
 /** The full weekly routine. */
 export function runSync(deps: SyncDeps, options: SyncOptions): SyncOutcome {
+  const previousStatus = readStatus(deps)
+  const previousGreenAt = previousStatus?.lastGreenAt ?? null
   const loaded = loadManifest(deps)
   if ('error' in loaded) {
     // Still persisted: a run that could not read the manifest is the loudest
@@ -372,6 +390,20 @@ export function runSync(deps: SyncDeps, options: SyncOptions): SyncOutcome {
       plumbingProblems: outcome.plumbingProblems,
     })
     writeReport(deps, outcome.report)
+    if (options.syncPr) {
+      const open = findOpenSyncPr(deps.runner, deps.root)
+      writeStatus(deps, {
+        schemaVersion: STATUS_SCHEMA_VERSION,
+        outcome: 'red',
+        prUrl: open.url,
+        upstreamSha: null,
+        commitsBehind: null,
+        daysSinceLastGreenSync: daysSince(previousGreenAt, deps.now()),
+        errorSummary: [...outcome.adaptationAlarms, ...(open.problem ? [open.problem] : [])].join('; '),
+        timestamp: deps.now().toISOString(),
+        lastGreenAt: previousGreenAt,
+      })
+    }
     return outcome
   }
   const { manifest } = loaded
@@ -451,12 +483,66 @@ export function runSync(deps: SyncDeps, options: SyncOptions): SyncOutcome {
     }
   }
 
+  // The sync branch is built from our main plus upstream, so its gates are the
+  // only ones that say whether the PR we would open is safe to merge. Its gate
+  // results join the fork-tree results above and are classified the same way.
+  let syncBranchPrUrl: string | null = null
+  let deferred = false
+  let branchAttempted = false
+  if (options.syncPr) {
+    const freeze = freezeReason(deps.now(), deps.env.FORK_SYNC_CLOSING_IN_PROGRESS === '1')
+    if (freeze !== null) {
+      deferred = true
+      notes.push(
+        `--sync-pr was passed, but the sync branch and its PR were not touched: ${freeze}. This week is deferred, which is neither green nor red`,
+      )
+    } else if (upstream.available && upstream.sha !== undefined) {
+      branchAttempted = true
+      const branch = runSyncBranch({
+        root: deps.root,
+        scratchDir: `${deps.scratchDir}-sync-branch`,
+        runner: deps.runner,
+        fs: deps.fs,
+        resolve: deps.resolve,
+        env: deps.env,
+        upstreamRef: manifest.upstream.ref,
+        upstreamSha: upstream.sha,
+      })
+      syncBranchPrUrl = branch.prUrl
+      plumbingProblems.push(...branch.problems)
+      gates.push(...branch.gates)
+    }
+    // An unreachable upstream was already reported as plumbing above.
+  }
+
+  // The status reports the sync PR that is open after this run. When the branch
+  // was not attempted (deferred, or upstream unreachable) that PR is looked up
+  // here, so it is never reported as absent just because nothing was pushed.
+  if (options.syncPr && !branchAttempted) {
+    const open = findOpenSyncPr(deps.runner, deps.root)
+    syncBranchPrUrl = open.url
+    if (open.problem !== undefined) {
+      if (deferred) notes.push(`the open sync PR could not be read: ${open.problem}`)
+      else plumbingProblems.push(open.problem)
+    }
+  }
+
   const gateFailures = gates
     .filter((gate) => gate.status === 'fail')
     .map((gate) => `${gate.gate} failed in the ${gate.tree}: ${gate.detail}`)
   for (const gate of gates) {
     if (gate.status === 'skipped') plumbingProblems.push(`${gate.gate} ${gate.detail}`)
   }
+
+  // What makes the week red for the status file. Distance alarms are added
+  // below and deliberately stay out of this list: a fork that is far behind
+  // because its sync PR waits for a merge is an alarm, not a failed sync.
+  const redReasons = [...adaptationAlarms, ...gateFailures, ...plumbingProblems]
+
+  // Gap alarms. A null distance is not evidence of anything, so it raises nothing.
+  adaptationAlarms.push(
+    ...distanceAlarms(upstream.behind ?? null, daysSince(previousGreenAt, deps.now())),
+  )
 
   const exitCode = severityExit({ adaptationAlarms, gateFailures, plumbingProblems })
   const report = renderReport({
@@ -482,6 +568,21 @@ export function runSync(deps: SyncDeps, options: SyncOptions): SyncOutcome {
     plumbingProblems,
   })
   writeReport(deps, report)
+
+  if (options.syncPr) {
+    const outcome: StatusOutcome = deferred ? 'deferred' : redReasons.length === 0 ? 'green' : 'red'
+    writeStatus(deps, {
+      schemaVersion: STATUS_SCHEMA_VERSION,
+      outcome,
+      prUrl: syncBranchPrUrl,
+      upstreamSha: upstream.sha ?? null,
+      commitsBehind: upstream.behind ?? null,
+      daysSinceLastGreenSync: daysSince(previousGreenAt, deps.now()),
+      errorSummary: outcome === 'red' ? redReasons.join('; ') : null,
+      timestamp,
+      lastGreenAt: outcome === 'green' ? timestamp : previousGreenAt,
+    })
+  }
 
   return {
     mode: options.mode,
@@ -509,6 +610,25 @@ function writeState(deps: SyncDeps, state: SyncState): void {
   const target = deps.resolve(deps.root, STATE_PATH)
   deps.fs.mkdirp(deps.resolve(deps.root, 'fork/state'))
   deps.fs.writeFile(target, `${JSON.stringify(state, null, 2)}\n`)
+}
+
+function writeStatus(deps: SyncDeps, status: ForkSyncStatus): void {
+  deps.fs.mkdirp(deps.resolve(deps.root, 'fork/state'))
+  deps.fs.writeFile(deps.resolve(deps.root, STATUS_PATH), serializeStatus(status))
+}
+
+/** The status file written by the last `sync --sync-pr`, or null when there is none or it is unreadable. */
+export function readStatus(deps: SyncDeps): ForkSyncStatus | null {
+  const raw = deps.fs.readFile(deps.resolve(deps.root, STATUS_PATH))
+  return raw === null ? null : parseStatus(raw)
+}
+
+/** Days from an ISO instant to `now`, or null when there is no usable instant. */
+function daysSince(instant: string | null, now: Date): number | null {
+  if (instant === null) return null
+  const then = new Date(instant)
+  if (Number.isNaN(then.getTime())) return null
+  return daysBetween(then, now)
 }
 
 function writeReport(deps: SyncDeps, report: string): void {
