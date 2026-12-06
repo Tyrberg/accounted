@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { createNodeDeps, main, parseArgs, UsageError } from '../cli'
+import { createNodeDeps, main, parseArgs, undeliveredNotice, UsageError } from '../cli'
 import { EXIT } from '../sync'
 
 const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
@@ -91,5 +91,25 @@ describe('main', () => {
     expect(printed).toContain('# Fork sync report (verify)')
     expect(printed).toContain('## Adaptations')
     expect(code).toBe(EXIT.ok)
+  })
+})
+
+describe('undeliveredNotice', () => {
+  it('is silent when the alarm reached someone', () => {
+    expect(undeliveredNotice({ sent: true, detail: 'posted' }, EXIT.adaptation)).toBeNull()
+  })
+
+  it('is silent on a green run, which has nothing to alert about', () => {
+    expect(undeliveredNotice({ sent: false, detail: 'nothing to alert about' }, EXIT.ok)).toBeNull()
+  })
+
+  it('names the exit code and the reason when an adaptation alarm reached nobody', () => {
+    // The 2026-11 case: exit 2, issues disabled, and no other channel.
+    const notice = undeliveredNotice(
+      { sent: false, detail: 'no alert reached anyone: gh issue create failed' },
+      EXIT.adaptation,
+    )
+
+    expect(notice).toBe(`ALERT NOT DELIVERED (exit ${EXIT.adaptation}): no alert reached anyone: gh issue create failed\n`)
   })
 })

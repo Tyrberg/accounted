@@ -87,6 +87,16 @@ export function createNodeDeps(root: string): SyncDeps {
   }
 }
 
+/**
+ * The stderr line for an alarm that reached nobody, or null when there is
+ * nothing to say. Cron's `2>&1` puts it in sync.log next to the report, and
+ * stderr is what a wrapper that watches for noise will see first.
+ */
+export function undeliveredNotice(alert: { sent: boolean; detail: string }, exitCode: number): string | null {
+  if (alert.sent || exitCode === EXIT.ok) return null
+  return `ALERT NOT DELIVERED (exit ${exitCode}): ${alert.detail}\n`
+}
+
 export function main(argv: readonly string[], root: string): number {
   let options: SyncOptions
   try {
@@ -124,6 +134,8 @@ export function main(argv: readonly string[], root: string): number {
   if (options.mode === 'sync') {
     const alert = emitAlert(deps, outcome)
     process.stdout.write(`Alert: ${alert.detail}\n`)
+    const notice = undeliveredNotice(alert, outcome.exitCode)
+    if (notice !== null) process.stderr.write(notice)
   }
 
   return outcome.exitCode

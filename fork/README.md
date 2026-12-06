@@ -3,10 +3,15 @@
 How we track `erp-mafia/accounted` without slowly turning our copy into a
 different product.
 
-This directory is the whole of our fork layer. Nothing outside `fork/` is
-modified, so `git diff upstream/main...HEAD` should list `fork/` paths and
+This directory is the whole of our fork layer. Upstream files are modified only
+when they are declared in [`adaptations.json`](adaptations.json), and `sync`
+alarms on every changed upstream file that no adaptation declares, so
+`git diff upstream/main...HEAD` lists `fork/` paths plus declared paths and
 nothing else. That is not an aesthetic preference: every upstream file we touch
-is a file that has to be merged, by hand, forever.
+is a file that has to be merged, by hand, forever. Every fork change outside
+`fork/` is therefore an adaptation with its paths and a local check, including
+the feature work merged into the fork before 2026-12-04 (declared that day
+after four weekly runs exited 2 on 120 undeclared paths).
 
 That rule is why this document is here rather than in the root `README.md` or
 in `docs/`, why there are no `fork:*` entries in `package.json`, and why fork
@@ -311,13 +316,23 @@ anything the flags told it not to do. Nothing is hidden by the ranking.
 # (npm ci), or the gates report as "not run" and the routine exits 4 rather
 # than pretending.
 PATH=/usr/local/bin:/usr/bin:/bin
-FORK_SYNC_ALERT_REPO=Tyrberg/accounted
 FORK_SYNC_HEARTBEAT_URL=https://hc-ping.com/REPLACE-WITH-YOUR-CHECK-UUID
-17 4 * * 1 deploy cd /opt/projects/accounted && npx tsx fork/cli.ts sync --upstream-gates >> fork/state/sync.log 2>&1 && curl -fsS --max-time 10 "$FORK_SYNC_HEARTBEAT_URL" >/dev/null
+17 4 * * 1 deploy cd /opt/projects/accounted && set -a && { [ ! -r /etc/accounted-fork-sync.env ] || . /etc/accounted-fork-sync.env; } && set +a && npx tsx fork/cli.ts sync --upstream-gates >> fork/state/sync.log 2>&1 && curl -fsS --max-time 10 "$FORK_SYNC_HEARTBEAT_URL" >/dev/null
 ```
 
 Replace `deploy` with the user that owns the clone, and end the file with a
-newline: cron ignores a last line without one. Without a heartbeat check, drop
+newline: cron ignores a last line without one. The alert channel is an operator
+card, chosen after the operator dropped the private alert repo on 2026-12-04:
+put one line, `FORK_SYNC_ALERT_WEBHOOK_URL=<the https intake that turns the
+POST into an operator card>`, in `/etc/accounted-fork-sync.env`, owned by the
+cron user with mode `0600`. The schedule line loads that file with `set -a`, so
+the URL, which is a credential for the intake, lives neither in this public
+repo nor in the world-readable `/etc/cron.d`. Do not add `FORK_SYNC_ALERT_REPO`
+back for `Tyrberg/accounted`, which has issues disabled, and an issue in the
+public fork would put file names into a public tracker. A missing env file does
+not stop the run: the sync still executes, finds no alert channel, and prints
+`ALERT NOT DELIVERED` to stderr, which is the honest state, not a working alert.
+Without a heartbeat check, drop
 the `FORK_SYNC_HEARTBEAT_URL` line and the trailing `&& curl ...` rather than
 leaving the variable empty, which would make every successful run end in a
 failed `curl`.
@@ -346,9 +361,13 @@ watching is on the box, and so is the job that watches it.
    state at `fork/state/last-sync.json`. Both are gitignored (see
    [`fork/state/.gitignore`](state/.gitignore)); they are per checkout and per
    run.
-3. **A GitHub issue**, when `FORK_SYNC_ALERT_REPO` is set and the `gh` CLI is
-   authenticated on the box. When it is not, the run says so in its output
-   rather than implying an alert went out.
+3. **An alert, on two channels tried in order.** First a GitHub issue, when
+   `FORK_SYNC_ALERT_REPO` is set and the `gh` CLI is authenticated on the box.
+   Then a JSON POST to `FORK_SYNC_ALERT_WEBHOOK_URL` (https only), for an intake
+   someone reads. An issue tracker with issues disabled fails every time, so
+   the issue is never the only channel. When neither reaches anyone, the run
+   prints `ALERT NOT DELIVERED` to stderr, which lands in `fork/state/sync.log`
+   next to the report, and exits with the alarm's code all the same.
 4. **Staleness, which is its own alarm.** A scheduled job that quietly died
    looks exactly like a scheduled job with nothing to report.
    `npx tsx fork/cli.ts status` reads the last recorded run and exits non-zero
@@ -562,8 +581,8 @@ it cannot be mistaken for done.
 | What                                              | Who / where                                  |
 | ------------------------------------------------- | -------------------------------------------- |
 | Install the crontab from section 5 on the box     | Whoever administers `/opt/projects/accounted` |
-| Set `FORK_SYNC_ALERT_REPO`, authenticate `gh`     | Same                                          |
-| Create the external heartbeat check and set `FORK_SYNC_HEARTBEAT_URL` | Same                  |
+| Put the operator card intake URL as `FORK_SYNC_ALERT_WEBHOOK_URL=...` into `/etc/accounted-fork-sync.env` (cron user, mode 0600), install the section 5 schedule line that loads it, and remove `FORK_SYNC_ALERT_REPO=Tyrberg/accounted` there (issues are disabled in that repo, so every exit 2 since 2026-10-26 reached nobody). The run POSTs `{"title": ..., "body": ...}` as JSON; if the intake wants another shape, a thin relay on the box maps it. Verify by running `FORK_SYNC_ALERT_WEBHOOK_URL=<url> npx tsx fork/cli.ts sync --skip-gates` once against a red state and seeing the card. Until then an exit 2 shows up only as an `ALERT NOT DELIVERED` line in `fork/state/sync.log` | The operator. Nothing in this repository can set it, and the intake URL is not in the repo |
+| Create the external heartbeat check and set `FORK_SYNC_HEARTBEAT_URL` in `/etc/cron.d/accounted-fork-sync`. Checked 2026-12-04: the installed crontab has no heartbeat line and says "Ingen hc-ping-URL konfigurerad annu", so the dead-man's switch is NOT live and no alarm has come from it | Same |
 | First real `sync` run against a checkout that has the `upstream` remote | Same. Until then the upstream half of the routine has never executed end to end |
 | Decide q657-1 (pin the image vs take the migrations) | Operator, per section 3                     |
 | The 611-migration schema jump, if any environment is still on the old schema | Follows from q657-1  |
