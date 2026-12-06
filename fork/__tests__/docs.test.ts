@@ -163,11 +163,23 @@ describe('the fork sync crontab in fork/README.md section 5', () => {
     expect(block.scheduleLines[0]).toContain('fork/cli.ts sync')
   })
 
-  it('passes the alert repo and heartbeat through the crontab environment', () => {
+  // TESTÄNDRING passes the alert repo and heartbeat through the crontab environment: the alert repo has issues disabled and the public fork must not carry alarm text, so the alert channel is now the operator card webhook, loaded from an env file on the box because its URL is a credential; the scenario (an alert channel plus a heartbeat reach the run) is unchanged.
+  it('passes the alert webhook and heartbeat to the run', () => {
     // Both are documented in section 5 as the way the run makes noise; an
     // example that omits them ships a routine that alarms nowhere.
-    expect(block.lines.some((line) => line.startsWith('FORK_SYNC_ALERT_REPO='))).toBe(true)
+    expect(block.scheduleLines[0]).toMatch(/set -a && \{ \[ ! -r (\/etc\/accounted-fork-sync\.env) \] \|\| \. \1; \} && set \+a && npx tsx fork\/cli\.ts sync/)
     expect(block.lines.some((line) => line.startsWith('FORK_SYNC_HEARTBEAT_URL='))).toBe(true)
+  })
+
+  it('does not point the example at the alert repo whose issues are disabled', () => {
+    // 2026-11: Tyrberg/accounted had issues disabled, so every exit 2 was lost.
+    expect(block.lines.some((line) => line.startsWith('FORK_SYNC_ALERT_REPO='))).toBe(false)
+  })
+
+  it('keeps the alert webhook URL out of the public repo and the world-readable crontab', () => {
+    // The intake URL is a credential; it lives only in the 0600 env file.
+    expect(block.lines.some((line) => line.startsWith('FORK_SYNC_ALERT_WEBHOOK_URL='))).toBe(false)
+    expect(read('fork/README.md')).toContain('FORK_SYNC_ALERT_WEBHOOK_URL=<the https intake that turns the')
   })
 })
 

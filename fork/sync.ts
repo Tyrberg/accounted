@@ -600,28 +600,21 @@ export function runStatus(deps: SyncDeps, options: SyncOptions): SyncOutcome {
  * Turn a non-zero outcome into something a human will actually see.
  *
  * Exit codes only alarm if something reads them, and cron mails root, which
- * nobody reads either. When FORK_SYNC_ALERT_REPO is set and the gh CLI is
- * present, the report is filed as an issue in that repo. When it is not, the
- * function says so rather than pretending an alert went out.
+ * nobody reads either. Two channels, tried in order:
+ *
+ * 1. FORK_SYNC_ALERT_REPO: the report is filed as an issue, or added to the
+ *    open one. This fails silently in practice when that repo has issues
+ *    disabled, which is how the 2026-11 alarms were lost, so it is never the
+ *    only channel.
+ * 2. FORK_SYNC_ALERT_WEBHOOK_URL: the report is POSTed as JSON to an https
+ *    endpoint the operator owns (an intake that puts it on a card or in a
+ *    mailbox someone reads).
+ *
+ * When neither reaches anyone the function says so, and the caller prints it
+ * to stderr. It never reports a sent alert it did not send.
  */
 export function emitAlert(deps: SyncDeps, outcome: SyncOutcome): { sent: boolean; detail: string } {
   if (outcome.exitCode === EXIT.ok) return { sent: false, detail: 'nothing to alert about' }
-
-  const repo = deps.env.FORK_SYNC_ALERT_REPO
-  if (!repo) {
-    return {
-      sent: false,
-      detail: `FORK_SYNC_ALERT_REPO is not set, so no issue was filed. The report is in ${REPORT_PATH} and the exit code is ${outcome.exitCode}`,
-    }
-  }
-
-  const probe = deps.runner('gh', ['--version'], { cwd: deps.root })
-  if (probe.code !== 0) {
-    return {
-      sent: false,
-      detail: `the gh CLI is not usable here (exit ${probe.code}), so no issue was filed. The report is in ${REPORT_PATH}`,
-    }
-  }
 
   const summary =
     outcome.adaptationAlarms.length > 0
@@ -629,6 +622,49 @@ export function emitAlert(deps: SyncDeps, outcome: SyncOutcome): { sent: boolean
       : outcome.gateFailures.length > 0
         ? `${outcome.gateFailures.length} gate failure(s)`
         : 'the run could not complete its checks'
+  const title = `[${ALERT_MARKER}] ${summary}`
+
+  const attempts: string[] = []
+
+  const repo = deps.env.FORK_SYNC_ALERT_REPO
+  if (repo) {
+    const issue = fileIssue(deps, repo, title, outcome.report)
+    if (issue.sent) return issue
+    attempts.push(issue.detail)
+  }
+
+  const webhook = deps.env.FORK_SYNC_ALERT_WEBHOOK_URL
+  if (webhook) {
+    const posted = postWebhook(deps, webhook, title, outcome.report)
+    if (posted.sent) return posted
+    attempts.push(posted.detail)
+  }
+
+  if (attempts.length === 0) {
+    return {
+      sent: false,
+      detail: `FORK_SYNC_ALERT_REPO is not set and FORK_SYNC_ALERT_WEBHOOK_URL is not set, so no alert channel is configured and nothing was sent. The report is in ${REPORT_PATH} and the exit code is ${outcome.exitCode}`,
+    }
+  }
+  return {
+    sent: false,
+    detail: `no alert reached anyone: ${attempts.join('; ')}. The report is in ${REPORT_PATH} and the exit code is ${outcome.exitCode}`,
+  }
+}
+
+function fileIssue(
+  deps: SyncDeps,
+  repo: string,
+  title: string,
+  report: string,
+): { sent: boolean; detail: string } {
+  const probe = deps.runner('gh', ['--version'], { cwd: deps.root })
+  if (probe.code !== 0) {
+    return {
+      sent: false,
+      detail: `the gh CLI is not usable here (exit ${probe.code}), so no issue was filed`,
+    }
+  }
 
   // A weekly job that files a fresh issue every Monday trains everyone to
   // ignore it, so an open alarm is updated in place and only a first failure
@@ -642,7 +678,7 @@ export function emitAlert(deps: SyncDeps, outcome: SyncOutcome): { sent: boolean
   if (openIssue !== '') {
     const commented = deps.runner(
       'gh',
-      ['issue', 'comment', openIssue, '--repo', repo, '--body', outcome.report],
+      ['issue', 'comment', openIssue, '--repo', repo, '--body', report],
       { cwd: deps.root },
     )
     return commented.code === 0
@@ -655,12 +691,33 @@ export function emitAlert(deps: SyncDeps, outcome: SyncOutcome): { sent: boolean
 
   const created = deps.runner(
     'gh',
-    ['issue', 'create', '--repo', repo, '--title', `[${ALERT_MARKER}] ${summary}`, '--body', outcome.report],
+    ['issue', 'create', '--repo', repo, '--title', title, '--body', report],
     { cwd: deps.root },
   )
   return created.code === 0
     ? { sent: true, detail: `filed an issue in ${repo}: ${created.stdout.trim()}` }
-    : { sent: false, detail: `gh issue create failed (exit ${created.code}): ${created.stderr.trim()}` }
+    : { sent: false, detail: `gh issue create in ${repo} failed (exit ${created.code}): ${created.stderr.trim()}` }
+}
+
+function postWebhook(
+  deps: SyncDeps,
+  url: string,
+  title: string,
+  report: string,
+): { sent: boolean; detail: string } {
+  if (!url.startsWith('https://')) {
+    return { sent: false, detail: 'FORK_SYNC_ALERT_WEBHOOK_URL is not an https URL, so it was not used' }
+  }
+  // The URL itself is a credential for most intakes, so it is never echoed
+  // back, and curl's stderr (which can contain it) is not included either.
+  const posted = deps.runner(
+    'curl',
+    ['-fsS', '--max-time', '10', '-H', 'Content-Type: application/json', '--data-raw', JSON.stringify({ title, body: report }), url],
+    { cwd: deps.root },
+  )
+  return posted.code === 0
+    ? { sent: true, detail: 'posted the alert to FORK_SYNC_ALERT_WEBHOOK_URL' }
+    : { sent: false, detail: `the alert webhook failed (curl exit ${posted.code})` }
 }
 
 export function run(deps: SyncDeps, options: SyncOptions): SyncOutcome {
