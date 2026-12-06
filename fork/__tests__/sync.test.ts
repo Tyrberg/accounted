@@ -523,6 +523,84 @@ describe('emitAlert', () => {
     expect(result.detail).toContain('fork/state/last-report.md')
   })
 
+  it('admits that no alert went out when no alert channel is configured', () => {
+    const { deps, calls } = harness()
+
+    const result = emitAlert(deps, failing)
+
+    expect(result.sent).toBe(false)
+    expect(result.detail).toContain('no alert channel is configured')
+    expect(result.detail).toContain('fork/state/last-report.md')
+    expect(calls).toEqual([])
+  })
+
+  it('does not stop at a disabled issue tracker: the alarm reaches the webhook instead', () => {
+    // The 2026-11 failure: the alert repo had issues disabled, every weekly
+    // exit 2 was printed to a log nobody reads, and nothing was delivered.
+    const { deps, calls } = harness({
+      env: {
+        FORK_SYNC_ALERT_REPO: 'Tyrberg/accounted',
+        FORK_SYNC_ALERT_WEBHOOK_URL: 'https://alerts.example.com/hook/abc',
+      },
+      commands: {
+        'gh --version': { code: 0, stdout: 'gh version 2.0.0', stderr: '' },
+        [`gh issue list --repo Tyrberg/accounted --state open --search ${ALERT_MARKER} --json number --jq .[0].number`]:
+          { code: 1, stdout: '', stderr: "the 'Tyrberg/accounted' repository has disabled issues" },
+        [`gh issue create --repo Tyrberg/accounted --title [${ALERT_MARKER}] 1 adaptation alarm(s) --body # Fork sync report`]:
+          { code: 1, stdout: '', stderr: "the 'Tyrberg/accounted' repository has disabled issues" },
+      },
+    })
+
+    const result = emitAlert(deps, failing)
+
+    expect(result.sent).toBe(true)
+    expect(result.detail).toContain('FORK_SYNC_ALERT_WEBHOOK_URL')
+    const post = calls.find((c) => c.startsWith('curl '))
+    expect(post).toBeDefined()
+    expect(post).toContain('--data-raw')
+    expect(post).toContain('https://alerts.example.com/hook/abc')
+    expect(post).toContain(`[${ALERT_MARKER}] 1 adaptation alarm(s)`)
+    expect(post).toContain('# Fork sync report')
+  })
+
+  it('says loudly that nothing reached anyone when every channel fails, and does not echo the webhook URL', () => {
+    const { deps } = harness({
+      env: {
+        FORK_SYNC_ALERT_REPO: 'Tyrberg/accounted',
+        FORK_SYNC_ALERT_WEBHOOK_URL: 'https://alerts.example.com/hook/secret-token',
+      },
+      commands: {
+        'gh --version': { code: 0, stdout: 'gh version 2.0.0', stderr: '' },
+        [`gh issue list --repo Tyrberg/accounted --state open --search ${ALERT_MARKER} --json number --jq .[0].number`]:
+          { code: 1, stdout: '', stderr: 'disabled' },
+        [`gh issue create --repo Tyrberg/accounted --title [${ALERT_MARKER}] 1 adaptation alarm(s) --body # Fork sync report`]:
+          { code: 1, stdout: '', stderr: 'disabled' },
+        [`curl -fsS --max-time 10 -H Content-Type: application/json --data-raw ${JSON.stringify({ title: `[${ALERT_MARKER}] 1 adaptation alarm(s)`, body: '# Fork sync report' })} https://alerts.example.com/hook/secret-token`]:
+          { code: 22, stdout: '', stderr: 'HTTP 500 at https://alerts.example.com/hook/secret-token' },
+      },
+    })
+
+    const result = emitAlert(deps, failing)
+
+    expect(result.sent).toBe(false)
+    expect(result.detail).toContain('no alert reached anyone')
+    expect(result.detail).toContain('gh issue create in Tyrberg/accounted failed')
+    expect(result.detail).toContain('curl exit 22')
+    expect(result.detail).not.toContain('secret-token')
+  })
+
+  it('refuses a webhook that is not https, so a token is never sent in clear text', () => {
+    const { deps, calls } = harness({
+      env: { FORK_SYNC_ALERT_WEBHOOK_URL: 'http://alerts.example.com/hook/abc' },
+    })
+
+    const result = emitAlert(deps, failing)
+
+    expect(result.sent).toBe(false)
+    expect(result.detail).toContain('not an https URL')
+    expect(calls.some((c) => c.startsWith('curl '))).toBe(false)
+  })
+
   it('files an issue carrying the full report when gh is available and no alarm is open', () => {
     const { deps, calls } = harness({
       env: { FORK_SYNC_ALERT_REPO: 'Tyrberg/accounted' },
