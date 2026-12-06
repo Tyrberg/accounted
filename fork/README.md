@@ -321,10 +321,10 @@ FORK_SYNC_HEARTBEAT_URL=https://hc-ping.com/REPLACE-WITH-YOUR-CHECK-UUID
 ```
 
 Replace `deploy` with the user that owns the clone, and end the file with a
-newline: cron ignores a last line without one. The alert channel is a Bryggan
+newline: cron ignores a last line without one. The alert channel is an operator
 card, chosen after the operator dropped the private alert repo on 2026-12-04:
 put one line, `FORK_SYNC_ALERT_WEBHOOK_URL=<the https intake that turns the
-POST into a Bryggan card>`, in `/etc/accounted-fork-sync.env`, owned by the
+POST into an operator card>`, in `/etc/accounted-fork-sync.env`, owned by the
 cron user with mode `0600`. The schedule line loads that file with `set -a`, so
 the URL, which is a credential for the intake, lives neither in this public
 repo nor in the world-readable `/etc/cron.d`. Do not add `FORK_SYNC_ALERT_REPO`
@@ -581,7 +581,7 @@ it cannot be mistaken for done.
 | What                                              | Who / where                                  |
 | ------------------------------------------------- | -------------------------------------------- |
 | Install the crontab from section 5 on the box     | Whoever administers `/opt/projects/accounted` |
-| Put the Bryggan card intake URL as `FORK_SYNC_ALERT_WEBHOOK_URL=...` into `/etc/accounted-fork-sync.env` (cron user, mode 0600), install the section 5 schedule line that loads it, and remove `FORK_SYNC_ALERT_REPO=Tyrberg/accounted` there (issues are disabled in that repo, so every exit 2 since 2026-10-26 reached nobody). The run POSTs `{"title": ..., "body": ...}` as JSON; if the intake wants another shape, a thin relay on the box maps it. Verify by running `FORK_SYNC_ALERT_WEBHOOK_URL=<url> npx tsx fork/cli.ts sync --skip-gates` once against a red state and seeing the card. Until then an exit 2 shows up only as an `ALERT NOT DELIVERED` line in `fork/state/sync.log` | The operator. Nothing in this repository can set it, and the intake URL is not in the repo |
+| Put the operator card intake URL as `FORK_SYNC_ALERT_WEBHOOK_URL=...` into `/etc/accounted-fork-sync.env` (cron user, mode 0600), install the section 5 schedule line that loads it, and remove `FORK_SYNC_ALERT_REPO=Tyrberg/accounted` there (issues are disabled in that repo, so every exit 2 since 2026-10-26 reached nobody). The run POSTs `{"title": ..., "body": ...}` as JSON; if the intake wants another shape, a thin relay on the box maps it. Verify by running `FORK_SYNC_ALERT_WEBHOOK_URL=<url> npx tsx fork/cli.ts sync --skip-gates` once against a red state and seeing the card. Until then an exit 2 shows up only as an `ALERT NOT DELIVERED` line in `fork/state/sync.log` | The operator. Nothing in this repository can set it, and the intake URL is not in the repo |
 | Create the external heartbeat check and set `FORK_SYNC_HEARTBEAT_URL` in `/etc/cron.d/accounted-fork-sync`. Checked 2026-12-04: the installed crontab has no heartbeat line and says "Ingen hc-ping-URL konfigurerad annu", so the dead-man's switch is NOT live and no alarm has come from it | Same |
 | First real `sync` run against a checkout that has the `upstream` remote | Same. Until then the upstream half of the routine has never executed end to end |
 | Decide q657-1 (pin the image vs take the migrations) | Operator, per section 3                     |
