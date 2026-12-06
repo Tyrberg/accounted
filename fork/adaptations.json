@@ -806,6 +806,47 @@
           "reason": "The no-merchant label is gone, so such rows show blank again."
         }
       ]
+    },
+    {
+      "id": "invoice-accrual-single-month",
+      "tier": 2,
+      "summary": "Invoice line periodisering accepts a single calendar month and refuses a period lying only in the invoice month.",
+      "why": "The fork required at least two calendar months, so a one-month service billed in advance (rent for next month) could not be deferred. Upstream already allows 1-120 months and refuses a period wholly in the invoice month (INVOICE_CREATE_ACCRUAL_INVOICE_MONTH); this backports that rule until the fork catches up with upstream.",
+      "paths": [
+        "components/bookkeeping/AccrualPeriodControl.tsx",
+        "components/invoices/InvoiceEditor.tsx",
+        "components/supplier-invoices/NewSupplierInvoiceForm.tsx",
+        "components/supplier-invoices/use-supplier-invoice-submit.ts",
+        "lib/api/__tests__/accrual-period-schema.test.ts",
+        "lib/api/schemas.ts",
+        "lib/bookkeeping/accruals/__tests__/compute.test.ts",
+        "lib/bookkeeping/accruals/compute.ts",
+        "lib/errors/structured-errors.ts",
+        "lib/invoices/__tests__/build-invoice-write-accrual-period.test.ts",
+        "lib/invoices/build-invoice-write.ts",
+        "messages/en.json",
+        "messages/sv.json"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "merged",
+        "pr": "https://github.com/erp-mafia/accounted/commit/d1fdf155988c6c5c0716ec46463d28e2ca022721"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/invoices/build-invoice-write.ts",
+          "pattern": "INVOICE_CREATE_ACCRUAL_INVOICE_MONTH",
+          "reason": "The invoice-month guard is gone, so a period wholly in the invoice month books two verifikat that cancel out."
+        },
+        {
+          "kind": "local-contains",
+          "path": "lib/bookkeeping/accruals/compute.ts",
+          "pattern": "accrualCoversOnlyInvoiceMonth",
+          "reason": "The shared invoice-month helper is gone."
+        }
+      ]
     }
   ]
 }
