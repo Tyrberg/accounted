@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createLogger } from '@/lib/logger'
 import { eventBus } from '@/lib/events/bus'
 import { makeDocumentAttachment } from '@/tests/helpers'
 
 // ============================================================
 // Mock: separate client (no .then) from query builder (thenable)
 // ============================================================
+
+vi.mock('@/lib/logger', () => ({ createLogger: vi.fn(() => ({ error: vi.fn() })) }))
 
 let resultIdx: number
 let results: Array<{ data?: unknown; error?: unknown }>
@@ -1157,6 +1160,83 @@ describe('deleteDocument', () => {
     // caller-bound remove() is silently blocked by RLS and reports success
     // without deleting, so it must never be used for the removal.
     expect(callerRemove).not.toHaveBeenCalled()
+  })
+
+  it('reports a confirmed storage retention race as a conflict after the source row was deleted', async () => {
+    results = [
+      { data: { id: 'doc-1', file_name: 'a.pdf', storage_path: 'documents/user-1/a.pdf',
+        journal_entry_id: null, user_id: 'user-1' }, error: null },
+      { data: null, error: null },
+      { data: [{ id: 'archived-copy' }], error: null },
+    ]
+    const serviceRemove = vi.fn().mockResolvedValue({
+      data: null, error: { message: 'Storage backend rejected removal' },
+    })
+    serviceClientOverride = makeClient({ remove: serviceRemove })
+    const result = await deleteDocument(makeClient() as never, 'company-1', 'doc-1')
+    expect(serviceRemove).toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: false, reason: 'linked_to_entry', status: 409 })
+  })
+
+  it('does not report successful deletion when storage removal fails', async () => {
+    results = [
+      { data: { id: 'doc-1', file_name: 'a.pdf', storage_path: 'documents/user-1/a.pdf',
+        journal_entry_id: null, user_id: 'user-1' }, error: null },
+      { data: null, error: null },
+    ]
+    serviceClientOverride = makeClient({ remove: vi.fn().mockResolvedValue({
+      data: null, error: { message: 'Storage unavailable' },
+    }) })
+    await expect(deleteDocument(makeClient() as never, 'company-1', 'doc-1'))
+      .rejects.toThrow('Document row removed; failed to delete stored document: Storage unavailable')
+    const logger = vi.mocked(createLogger).mock.results.at(-1)!.value
+    expect(logger.error).toHaveBeenCalledWith('Document storage cleanup requires recovery', expect.objectContaining({
+      alert: true, operation: 'document.storage_cleanup_failed', companyId: 'company-1',
+      entityId: 'doc-1', auditTable: 'document_attachments', auditAction: 'DELETE',
+      storagePaths: ['documents/user-1/a.pdf', 'documents/company-1/user-1/a.pdf'],
+    }))
+  })
+
+  it('a repeat delete after a completed deletion answers 404 without touching storage or emitting again', async () => {
+    results = [{ data: null, error: null }]
+    const remove = vi.fn()
+    serviceClientOverride = makeClient({ remove })
+    const emitSpy = vi.spyOn(eventBus, 'emit')
+    const supabase = makeClient()
+    expect(await deleteDocument(supabase as never, 'company-1', 'doc-1'))
+      .toMatchObject({ ok: false, reason: 'not_found', status: 404 })
+    expect(remove).not.toHaveBeenCalled()
+    expect(emitSpy).not.toHaveBeenCalled()
+    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['document_attachments'])
+    emitSpy.mockRestore()
+  })
+
+  it('does not classify an unrelated storage retention message as a retained document', async () => {
+    results = [
+      { data: { id: 'doc-1', file_name: 'a.pdf', storage_path: 'documents/user-1/a.pdf',
+        journal_entry_id: null, user_id: 'user-1' }, error: null },
+      { data: null, error: null },
+      { data: [], error: null },
+    ]
+    serviceClientOverride = makeClient({ remove: vi.fn().mockResolvedValue({
+      data: null, error: { message: 'Backend log retention unavailable' },
+    }) })
+    await expect(deleteDocument(makeClient() as never, 'company-1', 'doc-1'))
+      .rejects.toThrow('Document row removed; failed to delete stored document: Backend log retention unavailable')
+  })
+
+  it('reports partial deletion explicitly if the retention lookup also fails', async () => {
+    results = [
+      { data: { id: 'doc-1', file_name: 'a.pdf', storage_path: 'documents/user-1/a.pdf',
+        journal_entry_id: null, user_id: 'user-1' }, error: null },
+      { data: null, error: null },
+      { data: null, error: { message: 'Database unavailable' } },
+    ]
+    serviceClientOverride = makeClient({ remove: vi.fn().mockResolvedValue({
+      data: null, error: { message: 'Storage unavailable' },
+    }) })
+    await expect(deleteDocument(makeClient() as never, 'company-1', 'doc-1'))
+      .rejects.toThrow('Document row removed; storage removal failed and retention could not be checked')
   })
 
   it('does not touch storage when the company-filtered fetch finds nothing (authz-first)', async () => {

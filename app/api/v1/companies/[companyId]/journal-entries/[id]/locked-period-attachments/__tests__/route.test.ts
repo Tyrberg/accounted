@@ -5,7 +5,8 @@
  * audit trail) is pinned by tests/pg/attach-document-locked-period.pg.test.ts.
  * These tests cover the route: auth, scope, validation, tenant pre-check,
  * server-side hashing of the stored bytes, RPC error mapping and the
- * created (201) vs already-linked (200) split.
+ * created (201) vs already-linked split: 200 with created=false by default,
+ * 409 already_linked with on_duplicate=reject.
  */
 import { createHash } from 'node:crypto'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +34,8 @@ const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.f
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const ENTRY_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const OBJECT_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+const OBJECT_VERSION = 'stored-version-1'
 const DOC_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const API_KEY_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const URL = `https://x.test/api/v1/companies/${COMPANY_ID}/journal-entries/${ENTRY_ID}/locked-period-attachments`
@@ -44,6 +47,7 @@ type MockResult = { data?: unknown; error?: unknown }
 
 function makeSupabase(opts: {
   entry?: MockResult
+  info?: MockResult
   download?: MockResult
   rpc?: MockResult
 } = {}) {
@@ -64,6 +68,7 @@ function makeSupabase(opts: {
         },
       },
     )
+  const info = vi.fn().mockResolvedValue(opts.info ?? { data: { id: OBJECT_ID, version: OBJECT_VERSION }, error: null })
   const download = vi.fn().mockResolvedValue(
     opts.download ?? { data: new Blob([PDF_BYTES]), error: null },
   )
@@ -83,10 +88,10 @@ function makeSupabase(opts: {
   )
   const supabase = {
     from: vi.fn((table: string) => buildChain(table)),
-    storage: { from: vi.fn(() => ({ download })) },
+    storage: { from: vi.fn(() => ({ info, download })) },
     rpc,
   }
-  return { supabase, download, rpc }
+  return { supabase, info, download, rpc }
 }
 
 function makeRequest(body: unknown, opts: { idempotencyKey?: string | null; dryRun?: boolean } = {}): Request {
@@ -166,6 +171,9 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
       routeParams(),
     )
     expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatchObject({
+      code: 'VALIDATION_ERROR', details: { field: 'storage_path' },
+    })
     expect(download).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
   })
@@ -183,6 +191,55 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
     mockServiceClient.mockReturnValue(supabase)
     const res = await POST(makeRequest(VALID_BODY), routeParams())
     expect(res.status).toBe(404)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('captures storage identity before downloading and bypasses cached bytes', async () => {
+    const { supabase, info, download, rpc } = makeSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+    expect((await POST(makeRequest(VALID_BODY), routeParams())).status).toBe(201)
+    expect(info).toHaveBeenCalledWith(STORAGE_PATH)
+    expect(info.mock.invocationCallOrder[0]).toBeLessThan(download.mock.invocationCallOrder[0])
+    expect(download).toHaveBeenCalledWith(STORAGE_PATH, { cacheNonce: OBJECT_VERSION }, { cache: 'no-store' })
+    expect(rpc).toHaveBeenCalledWith('attach_document_to_locked_period_entry', expect.objectContaining({
+      p_storage_object_id: OBJECT_ID, p_storage_object_version: OBJECT_VERSION,
+    }))
+  })
+
+  it.each([
+    { data: null, error: { message: 'Object not found' }, status: 404 },
+    { data: { id: OBJECT_ID }, error: null, status: 409 },
+    { data: { version: OBJECT_VERSION }, error: null, status: 409 },
+  ])('fails closed before download when identity/version is unavailable ($status)', async ({ status, ...info }) => {
+    const { supabase, download, rpc } = makeSupabase({ info })
+    mockServiceClient.mockReturnValue(supabase)
+    expect((await POST(makeRequest(VALID_BODY), routeParams())).status).toBe(status)
+    expect(download).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('returns an explicit retry conflict when the downloaded object was replaced', async () => {
+    const { supabase } = makeSupabase({ rpc: {
+      data: null, error: { message: 'LOCKED_ATTACH_SOURCE_CHANGED: storage object identity or version changed' },
+    } })
+    mockServiceClient.mockReturnValue(supabase)
+    const response = await POST(makeRequest(VALID_BODY), routeParams())
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatchObject({
+      code: 'CONFLICT', details: { reason: 'storage_object_changed' },
+    })
+  })
+
+  it('rejects an oversized object before allocating its array buffer or RPC payload', async () => {
+    const arrayBuffer = vi.fn()
+    const { supabase, rpc } = makeSupabase({
+      download: { data: { size: 10 * 1024 * 1024 + 1, arrayBuffer }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await POST(makeRequest(VALID_BODY), routeParams())
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details).toMatchObject({ reason: 'file_too_large', max_bytes: 10485760 })
+    expect(arrayBuffer).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
   })
 
@@ -205,9 +262,14 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
     expect(json.data).toMatchObject({ created: true, document_id: DOC_ID, sha256_hash: PDF_SHA })
 
     expect(rpc).toHaveBeenCalledWith('attach_document_to_locked_period_entry', {
+      p_reject_duplicate: false,
       p_company_id: COMPANY_ID,
       p_journal_entry_id: ENTRY_ID,
       p_storage_path: STORAGE_PATH,
+      p_storage_bucket: 'documents',
+      p_storage_object_id: OBJECT_ID,
+      p_storage_object_version: OBJECT_VERSION,
+      p_content_base64: Buffer.from(PDF_BYTES).toString('base64'),
       p_file_name: 'kvitto.pdf',
       p_file_size_bytes: PDF_BYTES.byteLength,
       p_mime_type: 'application/pdf',
@@ -219,27 +281,49 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
     })
   })
 
-  it('returns 200 with created=false when the same bytes are already linked', async () => {
-    const { supabase } = makeSupabase({
-      rpc: {
-        data: {
-          created: false,
-          document_id: DOC_ID,
-          journal_entry_id: ENTRY_ID,
-          file_name: 'kvitto.pdf',
-          storage_path: STORAGE_PATH,
-          sha256_hash: PDF_SHA,
-          created_at: '2026-11-16T10:00:00+00:00',
-        },
-        error: null,
-      },
+  it('rejects already-linked bytes with a clear 409 without a silent success', async () => {
+    const { supabase, rpc } = makeSupabase({
+      rpc: { data: null, error: { message: 'LOCKED_ATTACH_ALREADY_LINKED: sha256 already linked' } },
     })
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await POST(makeRequest({ ...VALID_BODY, on_duplicate: 'reject' }), routeParams())
+    expect(rpc).toHaveBeenCalledWith('attach_document_to_locked_period_entry', expect.objectContaining({ p_reject_duplicate: true }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({ code: 'CONFLICT', details: { reason: 'already_linked' } })
+  })
+
+  it('returns 200 with created=false when the same bytes are already linked', async () => {
+    const existing = {
+      created: false, document_id: DOC_ID, journal_entry_id: ENTRY_ID,
+      file_name: 'kvitto.pdf', storage_path: STORAGE_PATH,
+      sha256_hash: PDF_SHA, created_at: '2026-11-16T10:00:00+00:00',
+    }
+    const { supabase, rpc } = makeSupabase({ rpc: { data: existing, error: null } })
     mockServiceClient.mockReturnValue(supabase)
     const res = await POST(makeRequest(VALID_BODY), routeParams())
     expect(res.status).toBe(200)
-    const json = await res.json()
-    expect(json.data.created).toBe(false)
-    expect(json.data.document_id).toBe(DOC_ID)
+    expect((await res.json()).data).toEqual(existing)
+    expect(rpc).toHaveBeenCalledWith('attach_document_to_locked_period_entry', expect.objectContaining({ p_reject_duplicate: false }))
+  })
+
+  it('passes the explicit bucket and downloaded bytes to the extended RPC', async () => {
+    const { supabase, rpc } = makeSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await POST(makeRequest({ ...VALID_BODY, storage_bucket: 'documents' }), routeParams())
+    expect(res.status).toBe(201)
+    expect(rpc).toHaveBeenCalledWith('attach_document_to_locked_period_entry', expect.objectContaining({
+      p_storage_bucket: 'documents', p_content_base64: Buffer.from(PDF_BYTES).toString('base64'),
+    }))
+    expect(supabase.storage.from).toHaveBeenCalledWith('documents')
+  })
+
+  it('rejects another bucket before downloading or writing', async () => {
+    const { supabase, download, rpc } = makeSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await POST(makeRequest({ ...VALID_BODY, storage_bucket: 'receipts' }), routeParams())
+    expect(res.status).toBe(400)
+    expect(download).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
   })
 
   it('maps an open period to 409 CONFLICT (use the ordinary link path)', async () => {
@@ -255,11 +339,13 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
   })
 
   it.each([
+    ['LOCKED_ATTACH_SOURCE_CHANGED: storage object identity or version changed', 409, 'CONFLICT'],
     ['LOCKED_ATTACH_INVALID: sha256 must be 64 hex characters', 400, 'VALIDATION_ERROR'],
     ['LOCKED_ATTACH_FORBIDDEN: actor lacks write access', 403, 'FORBIDDEN'],
+    ['LOCKED_ATTACH_COMPANY_MISMATCH: storage object belongs to another company', 403, 'FORBIDDEN'],
     ['LOCKED_ATTACH_NOT_FOUND: journal entry not found', 404, 'NOT_FOUND'],
     ['LOCKED_ATTACH_NOT_POSTED: journal entry is a draft', 409, 'CONFLICT'],
-    ['LOCKED_ATTACH_SOURCE_NOT_FOUND: no document in the company holds this storage object', 404, 'NOT_FOUND'],
+    ['LOCKED_ATTACH_SOURCE_NOT_FOUND: storage object not found', 404, 'NOT_FOUND'],
   ])('maps RPC error "%s" to %i %s', async (message, status, code) => {
     const { supabase } = makeSupabase({ rpc: { data: null, error: { message } } })
     mockServiceClient.mockReturnValue(supabase)
@@ -267,6 +353,19 @@ describe('POST /api/v1/.../journal-entries/{id}/locked-period-attachments', () =
     expect(res.status).toBe(status)
     const json = await res.json()
     expect(json.error.code).toBe(code)
+  })
+
+  it('reports conflicting document ownership with a distinct company mismatch reason', async () => {
+    const { supabase } = makeSupabase({ rpc: {
+      data: null,
+      error: { message: 'LOCKED_ATTACH_COMPANY_MISMATCH: storage object belongs to another company' },
+    } })
+    mockServiceClient.mockReturnValue(supabase)
+    const res = await POST(makeRequest(VALID_BODY), routeParams())
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toMatchObject({
+      code: 'FORBIDDEN', details: { reason: 'storage_company_mismatch' },
+    })
   })
 
   it('maps an unknown RPC error to 500 INTERNAL_ERROR', async () => {
