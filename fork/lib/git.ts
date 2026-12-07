@@ -8,13 +8,28 @@
  * on {@link ALLOWED_GIT_INVOCATIONS}, and a test walks a full mocked run to
  * prove nothing outside the list is ever issued.
  *
- * `worktree add --detach` is the one entry that writes anything. It writes a
- * scratch checkout OUTSIDE the repo plus bookkeeping under .git/worktrees, and
- * leaves HEAD, the index and every branch untouched. It is on the list because
- * running upstream's own test suite at upstream's tip is impossible without it,
- * and a "did upstream go red" answer produced from our frozen tree would be a
- * lie.
+ * `worktree add --detach` writes a scratch checkout OUTSIDE the repo plus
+ * bookkeeping under .git/worktrees, and leaves HEAD, the index and every branch
+ * untouched. It is on the list because running upstream's own test suite at
+ * upstream's tip is impossible without it, and a "did upstream go red" answer
+ * produced from our frozen tree would be a lie.
+ *
+ * The entries below the read-only block are the sync-PR step (see
+ * fork/lib/sync-pr.ts). They are the only writes that reach a branch, and each
+ * one is pinned to the single sync branch, the single base and the single
+ * remote: a worktree on the sync branch, `--no-ff` merges into it, and a
+ * fast-forward push of that one branch to `origin`. The push is never forced:
+ * every run builds on the remote tip of the sync branch, so a run only ever
+ * adds commits. Everything else that could move a branch stays refused,
+ * including a plain `merge`, a force push and a push of any other ref.
  */
+
+/** The one branch the sync-PR step writes. Rebuilt from the base on every green run. */
+export const SYNC_BRANCH = 'fork-sync/upstream'
+/** The remote the sync branch is pushed to: our fork, never upstream. */
+export const SYNC_REMOTE = 'origin'
+/** What the sync branch is built on: our fork's main, freshly fetched. */
+export const SYNC_BASE = 'origin/main'
 
 import type { CommandResult, Runner } from './exec'
 import { formatCommand, PLUMBING_TIMEOUT_MS } from './exec'
@@ -49,6 +64,52 @@ export const ALLOWED_GIT_INVOCATIONS: readonly { id: string; matches: (args: rea
   {
     id: 'worktree-remove',
     matches: (a) => a[0] === 'worktree' && a[1] === 'remove' && a[2] === '--force' && a.length === 4,
+  },
+  {
+    id: 'diff-unmerged',
+    matches: (a) => a[0] === 'diff' && a[1] === '--name-only' && a[2] === '--diff-filter=U' && a.length === 3,
+  },
+  // Sync-PR step: the only entries that write a branch. See the module comment.
+  // The remote tip of the sync branch is read first, so a run can build on a
+  // fix that someone pushed after a red week.
+  {
+    id: 'ls-remote-sync-branch',
+    matches: (a) => a[0] === 'ls-remote' && a[1] === SYNC_REMOTE && a[2] === `refs/heads/${SYNC_BRANCH}` && a.length === 3,
+  },
+  {
+    id: 'ls-tree-migrations',
+    matches: (a) =>
+      a[0] === 'ls-tree' &&
+      a[1] === '-r' &&
+      a[2] === '--name-only' &&
+      a[3] === 'HEAD' &&
+      a[4] === '--' &&
+      a[5] === 'supabase/migrations' &&
+      a.length === 6,
+  },
+  {
+    id: 'worktree-add-sync-branch',
+    matches: (a) =>
+      a[0] === 'worktree' &&
+      a[1] === 'add' &&
+      a[2] === '-B' &&
+      a[3] === SYNC_BRANCH &&
+      a.length === 6 &&
+      (a[5] === SYNC_BASE || /^[0-9a-f]{40}$/.test(a[5])),
+  },
+  {
+    id: 'merge-into-sync-branch-no-ff',
+    matches: (a) =>
+      a[0] === 'merge' &&
+      a[1] === '--no-ff' &&
+      a[2] === '--no-edit' &&
+      a.length === 4 &&
+      (a[3].startsWith('upstream/') || a[3] === SYNC_BASE),
+  },
+  { id: 'merge-abort', matches: (a) => a[0] === 'merge' && a[1] === '--abort' && a.length === 2 },
+  {
+    id: 'push-sync-branch',
+    matches: (a) => a[0] === 'push' && a[1] === SYNC_REMOTE && a[2] === SYNC_BRANCH && a.length === 3,
   },
 ]
 
