@@ -1,3 +1,4 @@
+import { createLogger } from '@/lib/logger'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { dbError } from '@/lib/errors/db-error'
@@ -1173,9 +1174,46 @@ export async function deleteDocument(
     // under the company-scoped SELECT policy. Authorization already happened
     // above: the company-filtered row fetch plus the row delete that just
     // succeeded (with block_document_deletion() as the DB-level backstop).
-    await createServiceClientNoCookies()
+    const { error: storageError } = await createServiceClientNoCookies()
       .storage.from(DOCUMENTS_BUCKET)
       .remove(documentStoragePathCandidates(doc.storage_path, companyId))
+    if (storageError) {
+      // The row deletion has committed (with its immutable DELETE audit
+      // record), so the object may be left without a row. Alert with that
+      // record's locator so an operator can clean it up. Never undo retention
+      // or recreate a document after a concurrent archive.
+      createLogger('documents').error('Document storage cleanup requires recovery', {
+        alert: true,
+        operation: 'document.storage_cleanup_failed',
+        companyId,
+        entityId: documentId,
+        auditTable: 'document_attachments',
+        auditAction: 'DELETE',
+        storagePaths: documentStoragePathCandidates(doc.storage_path, companyId),
+        storageError: storageError.message,
+      })
+      // Storage error messages are not a retention contract. Confirm a
+      // retained link in the database, including the legacy key layout.
+      const { data: retained, error: retentionCheckError } = await supabase
+        .from('document_attachments')
+        .select('id')
+        .eq('company_id', companyId)
+        .in('storage_path', documentStoragePathCandidates(doc.storage_path, companyId))
+        .not('journal_entry_id', 'is', null)
+        .limit(1)
+      if (retentionCheckError) {
+        throw new Error('Document row removed; storage removal failed and retention could not be checked')
+      }
+      if (retained?.length) {
+        return {
+          ok: false,
+          reason: 'linked_to_entry',
+          status: 409,
+          message: 'Underlaget kan inte tas bort på grund av Bokföringslagens bevarandekrav (7 kap 2§).',
+        }
+      }
+      throw new Error(`Document row removed; failed to delete stored document: ${storageError.message}`)
+    }
   }
 
   await eventBus.emit({
