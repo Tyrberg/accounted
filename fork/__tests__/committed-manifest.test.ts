@@ -165,6 +165,7 @@ const REVIEWED_OUTSIDE_FORK: Record<string, readonly string[]> = {
     'lib/reports/__tests__/behandlingshistorik.test.ts',
     'lib/reports/behandlingshistorik.ts',
     'supabase/migrations/20261116120000_attach_document_locked_period_entry.sql',
+    'supabase/migrations/20261207005840_locked_period_storage_objects.sql',
     'tests/pg/attach-document-locked-period.pg.test.ts',
     'types/index.ts',
   ],

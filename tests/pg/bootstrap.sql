@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS storage.objects (
   owner_id          text
 );
 
+-- The image's partial objects table predates object versioning. The storage
+-- service adds these columns at runtime, and retention code compares the
+-- object version, so add them when the table came from the image.
+ALTER TABLE storage.objects
+  ADD COLUMN IF NOT EXISTS version   text,
+  ADD COLUMN IF NOT EXISTS owner_id  text;
+
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 
 -- storage.foldername(): splits a slash-delimited object name into segments.
