@@ -5,7 +5,8 @@
  * audit trail) is pinned by tests/pg/attach-document-locked-period.pg.test.ts.
  * These tests cover the route: auth, scope, validation, tenant pre-check,
  * server-side hashing of the stored bytes, RPC error mapping and the
- * created (201) vs already-linked (409) split.
+ * created (201) vs already-linked split: 200 with created=false by default,
+ * 409 already_linked with on_duplicate=reject.
  */
 import { createHash } from 'node:crypto'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'

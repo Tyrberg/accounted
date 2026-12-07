@@ -539,6 +539,21 @@ describe('attach-document-locked-period.pg: archived bytes stay retained', () =>
     ).rejects.toThrow(/LOCKED_ATTACH_COMPANY_MISMATCH/)
   })
 
+  it("refuses another company's object that has no document row", async () => {
+    const { userId, companyId, entryId } = await seedLockedEntry('locked')
+    const other = await seedCompany()
+    const foreignPath = defaultPath(other.companyId, other.userId)
+    await expect(
+      attach({ companyId, entryId, userId, sha256: sha(), noSourceRow: true, storagePath: foreignPath }),
+    ).rejects.toThrow(/LOCKED_ATTACH_INVALID: storage_path must be under documents/)
+    const { rows } = await getPool().query(
+      `SELECT 1 FROM public.document_attachments WHERE storage_path = $1
+       UNION ALL SELECT 1 FROM public.audit_log WHERE action = 'LOCKED_PERIOD_ATTACH' AND record_id = $2`,
+      [foreignPath, entryId],
+    )
+    expect(rows).toHaveLength(0)
+  })
+
   it('accepts a source row stored under the legacy key layout', async () => {
     const { userId, companyId, entryId } = await seedLockedEntry('locked')
     const hash = sha()
@@ -634,11 +649,7 @@ describe('attach-document-locked-period.pg: archived bytes stay retained', () =>
           order: () => chain,
           maybeSingle: async () => {
             const { rows } = await getPool().query(
-              table === 'audit_log'
-                ? `SELECT old_state FROM public.audit_log WHERE table_name = 'document_attachments'
-                   AND record_id = $1 AND old_state->>'company_id' = $2 AND action = 'DELETE'
-                   ORDER BY created_at DESC LIMIT 1`
-                : `SELECT * FROM public.document_attachments WHERE id = $1 AND company_id = $2`,
+              `SELECT * FROM public.document_attachments WHERE id = $1 AND company_id = $2`,
               [originalId, companyId],
             )
             return { data: rows[0], error: null }
@@ -666,8 +677,9 @@ describe('attach-document-locked-period.pg: archived bytes stay retained', () =>
     try {
       expect(await deleteDocument(caller as never, companyId, originalId))
         .toMatchObject({ ok: false, reason: 'linked_to_entry', status: 409 })
-      // The deleted row remains recoverable for storage cleanup in its
-      // immutable audit record even when retention rejects the removal.
+      // The deleted row stays traceable in its immutable audit record (the
+      // locator the cleanup alert points at) even when retention rejects the
+      // storage removal.
       const { rows: deletionAudit } = await getPool().query(
         `SELECT old_state FROM public.audit_log
          WHERE table_name = 'document_attachments' AND record_id = $1 AND action = 'DELETE'`,
@@ -678,11 +690,11 @@ describe('attach-document-locked-period.pg: archived bytes stay retained', () =>
         id: originalId, company_id: companyId, storage_path: path, journal_entry_id: null,
       })
       expect(remove).toHaveBeenCalledTimes(1)
-      // A retry can recover the deleted source from its audit record, but
-      // retained bytes must still be refused by the actual storage trigger.
+      // A repeat delete finds no row and touches nothing: no second storage
+      // removal, so the retained bytes are not even put at risk.
       expect(await deleteDocument(caller as never, companyId, originalId))
-        .toMatchObject({ ok: false, reason: 'linked_to_entry', status: 409 })
-      expect(remove).toHaveBeenCalledTimes(2)
+        .toMatchObject({ ok: false, reason: 'not_found', status: 404 })
+      expect(remove).toHaveBeenCalledTimes(1)
       expect(backendBytes.get(path)).toEqual(storedBytes.get(hash))
       const { rows } = await getPool().query(
         `SELECT da.id FROM public.document_attachments da
@@ -842,10 +854,18 @@ describe('attach-document-locked-period.pg: archived bytes stay retained', () =>
     await attach({ companyId, entryId, userId, sha256: sha(), noSourceRow: true })
     await seedStorageObject(legacy)
     const key = layout === 'legacy' ? legacy : path
-    // Serving a retained object may update its access timestamp.
+    // Serving a retained object may update its access timestamp, and the
+    // storage service may rewrite metadata that leaves the bytes untouched.
     await runAsServiceRole((client) => client.query(
       `UPDATE storage.objects SET last_accessed_at = now() WHERE bucket_id = 'documents' AND name = $1`, [key],
     ))
+    await runAsServiceRole((client) => client.query(
+      `UPDATE storage.objects SET metadata = coalesce(metadata, '{}'::jsonb) || '{"cacheControl":"max-age=3600"}'
+       WHERE bucket_id = 'documents' AND name = $1`, [key],
+    ))
+    await expect(runAsServiceRole((client) => client.query(
+      `UPDATE storage.objects SET version = gen_random_uuid()::text WHERE bucket_id = 'documents' AND name = $1`, [key],
+    ))).rejects.toThrow(/retained underlag/)
     await expect(runAsServiceRole((client) => client.query(
       `DELETE FROM storage.objects WHERE bucket_id = 'documents' AND name = $1`, [key],
     ))).rejects.toThrow(/retained underlag/)

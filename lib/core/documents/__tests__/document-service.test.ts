@@ -1197,31 +1197,18 @@ describe('deleteDocument', () => {
     }))
   })
 
-  it('retries failed storage cleanup from the company-scoped deletion audit without recreating rows', async () => {
-    results = [
-      { data: null, error: null },
-      { data: { old_state: { id: 'doc-1', company_id: 'company-1', file_name: 'a.pdf',
-        user_id: 'user-1', storage_path: 'documents/user-1/a.pdf', journal_entry_id: null } }, error: null },
-    ]
-    const remove = vi.fn().mockResolvedValue({ data: [], error: null })
-    serviceClientOverride = makeClient({ remove })
-    const supabase = makeClient()
-    expect(await deleteDocument(supabase as never, 'company-1', 'doc-1')).toMatchObject({ ok: true })
-    expect(remove).toHaveBeenCalledWith(['documents/user-1/a.pdf', 'documents/company-1/user-1/a.pdf'])
-    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['document_attachments', 'audit_log'])
-  })
-
-  it('never retries cleanup using another company deletion audit', async () => {
-    results = [
-      { data: null, error: null },
-      { data: { old_state: { id: 'doc-1', company_id: 'company-2', file_name: 'a.pdf',
-        user_id: 'user-1', storage_path: 'documents/user-1/a.pdf', journal_entry_id: null } }, error: null },
-    ]
+  it('a repeat delete after a completed deletion answers 404 without touching storage or emitting again', async () => {
+    results = [{ data: null, error: null }]
     const remove = vi.fn()
     serviceClientOverride = makeClient({ remove })
-    expect(await deleteDocument(makeClient() as never, 'company-1', 'doc-1'))
+    const emitSpy = vi.spyOn(eventBus, 'emit')
+    const supabase = makeClient()
+    expect(await deleteDocument(supabase as never, 'company-1', 'doc-1'))
       .toMatchObject({ ok: false, reason: 'not_found', status: 404 })
     expect(remove).not.toHaveBeenCalled()
+    expect(emitSpy).not.toHaveBeenCalled()
+    expect(supabase.from.mock.calls.map(([table]) => table)).toEqual(['document_attachments'])
+    emitSpy.mockRestore()
   })
 
   it('does not classify an unrelated storage retention message as a retained document', async () => {
