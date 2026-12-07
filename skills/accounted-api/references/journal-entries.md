@@ -407,6 +407,98 @@ Example response `200`:
 
 ---
 
+### `POST /api/v1/companies/{companyId}/journal-entries/{id}/locked-period-attachments`
+
+**Archive an already-uploaded file as underlag on a verifikat in a locked or closed period.**
+`scope:documents:write · risk:medium · idempotent · dry-run`
+
+Links an object that already exists in the documents storage bucket (under documents/{companyId}/) to a posted or reversed verifikat whose fiscal period is closed or locked. The period stays locked and the verifikat is not modified (no lines, amounts, date, number or status change). The server downloads the object and computes its SHA-256; the same SHA-256 can only be linked once per verifikat, and on_duplicate=reject answers 409 CONFLICT with reason already_linked for repeats (the default preserves 200 with created=false), without creating another document or audit row. A source document row is not required. The RPC locks the existing storage object, verifies the identity and version captured before an uncached download, and computes SHA-256 from the downloaded bytes in the document/link/audit transaction. After archiving no document sharing that object can be deleted. Every new link writes an audit_log row (action LOCKED_PERIOD_ATTACH, table_name journal_entries, record_id = the verifikat) holding the acting user, API key id and name, time, file name, storage path, SHA-256 and the reason. Nothing is ever deleted.
+
+**Use when:** Underlag that belongs to an already-closed or locked year must be archived against its verifikat, and the ordinary upload/link was refused with "Cannot attach documents to entries in a locked/closed fiscal period".
+**Do not use for:** Verifikat in an open period: use POST /documents (with journal_entry_id) or /documents/:id/link instead; this route answers CONFLICT (period_open). Changing or unlinking an existing link: not possible on any path.
+
+**Pitfalls:**
+- Idempotency-Key is mandatory.
+- storage_path must be the exact object key and must start with documents/{companyId}/. Legacy keys outside the company prefix are rejected.
+- storage_bucket is optional and defaults to documents; other buckets are rejected. No source document row is required. Missing objects answer 404 NOT_FOUND (resource: storage_object). Paths outside the company prefix, including another company's object without a document row, answer 400 VALIDATION_ERROR (field: storage_path). Conflicting ownership on an existing document row answers 403 FORBIDDEN (reason: storage_company_mismatch).
+- Once archived, the original upload can no longer be deleted (DELETE /documents/:id answers 409): its stored file is retained underlag on the verifikat.
+- An object deleted and recreated or replaced during the request answers 409 CONFLICT with reason storage_object_changed; retry with a new Idempotency-Key to download the current version.
+- Only PDF, JPEG, PNG and WebP content up to 10 MiB is accepted (checked from the bytes, not the file name).
+- reason is required and is stored verbatim in the audit trail (max 500 characters).
+- The default on_duplicate=return_existing preserves 200 with created=false and the existing document. Set on_duplicate=reject to receive 409 CONFLICT with reason already_linked. Reusing the same Idempotency-Key and identical body replays the original response; use a new key for a new attempt.
+- A dry run only checks the path, that the verifikat exists, the file type and the hash. Role, entry status, period state and duplicate checks run on the real call only.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Request body:
+```ts
+{
+  on_duplicate?: "return_existing" | "reject",
+  storage_bucket?: "documents",
+  storage_path: string,
+  file_name?: string,
+  reason: string
+}
+```
+
+Example request:
+```json
+{
+  "on_duplicate": "reject",
+  "storage_bucket": "documents",
+  "storage_path": "documents/3f1c…/9a2e…/1700000000000_kvitto.pdf",
+  "file_name": "kvitto.pdf",
+  "reason": "Underlag till stängt räkenskapsår"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    created: boolean,
+    document_id: string,
+    journal_entry_id: string,
+    file_name: string,
+    storage_path: string,
+    sha256_hash: string,
+    created_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "created": true,
+    "document_id": "0e9c…",
+    "journal_entry_id": "a8f1…",
+    "file_name": "kvitto.pdf",
+    "storage_path": "documents/3f1c…/9a2e…/1700000000000_kvitto.pdf",
+    "sha256_hash": "5d41…",
+    "created_at": "2026-11-16T10:00:00.000Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/journal-entries/{id}/reverse`
 
 **Storno a posted journal entry.**
