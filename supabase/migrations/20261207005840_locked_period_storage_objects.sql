@@ -8,13 +8,17 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  -- Storage may record access times while serving retained bytes. These
-  -- bookkeeping timestamps neither replace the file nor change its address.
-  IF TG_OP = 'UPDATE' THEN
-    IF (to_jsonb(NEW) - ARRAY['updated_at', 'last_accessed_at'])
-       IS NOT DISTINCT FROM (to_jsonb(OLD) - ARRAY['updated_at', 'last_accessed_at']) THEN
-      RETURN NEW;
-    END IF;
+  -- Stored bytes are addressed by bucket, key and version: replacing a file
+  -- writes a new version, moving it changes the key. Only those identity
+  -- columns are guarded on UPDATE. Comparing whole rows would refuse every
+  -- update, because a BEFORE trigger sees generated columns such as
+  -- path_tokens as NULL in NEW, and it would also refuse the storage service's
+  -- own bookkeeping (access times, metadata backfills on upgrade) that leaves
+  -- the bytes untouched.
+  IF TG_OP = 'UPDATE'
+     AND (NEW.id, NEW.bucket_id, NEW.name, NEW.version)
+         IS NOT DISTINCT FROM (OLD.id, OLD.bucket_id, OLD.name, OLD.version) THEN
+    RETURN NEW;
   END IF;
   IF OLD.bucket_id = 'documents' AND EXISTS (
     SELECT 1 FROM public.document_attachments da

@@ -1115,40 +1115,12 @@ export async function deleteDocument(
   companyId: string,
   documentId: string
 ): Promise<DeleteDocumentResult> {
-  const { data: currentDoc, error: fetchError } = await supabase
+  const { data: doc, error: fetchError } = await supabase
     .from('document_attachments')
     .select('id, file_name, storage_path, journal_entry_id, user_id')
     .eq('id', documentId)
     .eq('company_id', companyId)
     .maybeSingle()
-
-  let doc = currentDoc
-  // A previous attempt may have committed the row deletion before storage
-  // failed. Its immutable DELETE audit holds the recovery data atomically.
-  // Retrying the same company/document can finish cleanup without restoring
-  // rows or weakening the storage retention trigger.
-  if (!fetchError && !doc) {
-    const { data: deletion, error: auditError } = await supabase
-      .from('audit_log')
-      .select('old_state')
-      .eq('table_name', 'document_attachments')
-      .eq('record_id', documentId)
-      .eq('action', 'DELETE')
-      .eq('company_id', companyId)
-      .eq('old_state->>company_id', companyId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (auditError) throw new Error('Failed to check document deletion recovery')
-    const old = deletion?.old_state
-    if (old && typeof old === 'object' && !Array.isArray(old)
-      && old.id === documentId && old.company_id === companyId
-      && typeof old.file_name === 'string' && typeof old.user_id === 'string'
-      && typeof old.storage_path === 'string' && old.journal_entry_id === null) {
-      doc = { id: documentId, file_name: old.file_name, user_id: old.user_id,
-        storage_path: old.storage_path, journal_entry_id: null }
-    }
-  }
 
   if (fetchError || !doc) {
     return {
@@ -1169,26 +1141,24 @@ export async function deleteDocument(
     }
   }
 
-  if (currentDoc) {
-    const { error: deleteError } = await supabase
-      .from('document_attachments')
-      .delete()
-      .eq('id', documentId)
-      .eq('company_id', companyId)
+  const { error: deleteError } = await supabase
+    .from('document_attachments')
+    .delete()
+    .eq('id', documentId)
+    .eq('company_id', companyId)
 
-    if (deleteError) {
-      const msg = (deleteError as { message?: string }).message ?? ''
-      if (msg.includes('Bokföringslagen') || msg.includes('retention')) {
-        return {
-          ok: false,
-          reason: 'linked_to_entry',
-          status: 409,
-          message:
-            'Underlaget kan inte tas bort på grund av Bokföringslagens bevarandekrav (7 kap 2§).',
-        }
+  if (deleteError) {
+    const msg = (deleteError as { message?: string }).message ?? ''
+    if (msg.includes('Bokföringslagen') || msg.includes('retention')) {
+      return {
+        ok: false,
+        reason: 'linked_to_entry',
+        status: 409,
+        message:
+          'Underlaget kan inte tas bort på grund av Bokföringslagens bevarandekrav (7 kap 2§).',
       }
-      throw new Error(`Failed to delete document: ${msg}`)
     }
+    throw new Error(`Failed to delete document: ${msg}`)
   }
 
   if (doc.storage_path) {
@@ -1208,10 +1178,10 @@ export async function deleteDocument(
       .storage.from(DOCUMENTS_BUCKET)
       .remove(documentStoragePathCandidates(doc.storage_path, companyId))
     if (storageError) {
-      // Row deletion and its immutable DELETE audit record commit together.
-      // Alert with that record's locator so cleanup can be retried from its
-      // old_state. A retry of this same deletion also uses that record.
-      // Never undo retention or recreate a document after a concurrent archive.
+      // The row deletion has committed (with its immutable DELETE audit
+      // record), so the object may be left without a row. Alert with that
+      // record's locator so an operator can clean it up. Never undo retention
+      // or recreate a document after a concurrent archive.
       createLogger('documents').error('Document storage cleanup requires recovery', {
         alert: true,
         operation: 'document.storage_cleanup_failed',
