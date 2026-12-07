@@ -21,6 +21,7 @@ describe('parseArgs', () => {
   it('defaults to the cheap, honest options', () => {
     expect(parseArgs(['sync'])).toEqual({
       mode: 'sync',
+      syncPr: false,
       upstreamGates: false,
       skipGates: false,
       json: false,
@@ -29,6 +30,7 @@ describe('parseArgs', () => {
 
   it('accepts the documented sync flags', () => {
     expect(parseArgs(['sync', '--upstream-gates', '--json']).upstreamGates).toBe(true)
+    expect(parseArgs(['sync', '--sync-pr']).syncPr).toBe(true)
     expect(parseArgs(['sync', '--skip-gates']).skipGates).toBe(true)
   })
 
@@ -54,6 +56,8 @@ describe('parseArgs', () => {
 
   it('rejects gate flags on commands that have no gates', () => {
     expect(() => parseArgs(['verify', '--upstream-gates'])).toThrow(/only apply to "sync"/)
+    expect(() => parseArgs(['verify', '--sync-pr'])).toThrow(/only apply to "sync"/)
+    expect(() => parseArgs(['sync', '--sync-pr', '--skip-gates'])).toThrow(/contradict/)
     expect(() => parseArgs(['status', '--skip-gates'])).toThrow(/only apply to "sync"/)
   })
 })

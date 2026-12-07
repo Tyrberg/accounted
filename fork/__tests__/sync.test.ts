@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 
 import type { CommandResult } from '../lib/exec'
+import { parseStatus } from '../lib/status'
 import { ALERT_MARKER, emitAlert, EXIT, run, type SyncDeps, type SyncOptions } from '../sync'
 
 const ROOT = '/repo'
@@ -45,6 +46,18 @@ const MANIFEST = JSON.stringify({
     },
   ],
 })
+
+const PR_URL = 'https://github.com/Tyrberg/accounted/pull/42'
+const FORK_ORIGIN = 'https://github.com/Tyrberg/accounted.git\n'
+const SYNC_SCRATCH = '/tmp/scratch-sync-branch'
+const SYNC_BRANCH_TREE: Record<string, string> = {
+  [`${SYNC_SCRATCH}/node_modules/vitest`]: '',
+  [`${SYNC_SCRATCH}/node_modules/eslint`]: '',
+  [`${SYNC_SCRATCH}/node_modules/typescript`]: '',
+}
+const SCRATCH_DB_ENV = { FORK_SYNC_SCRATCH_DATABASE_URL: 'postgres://scratch.example.com/copy' }
+/** Not inside a freeze window: VAT deadlines fall on the 12th and 26th. */
+const OPEN_DAY = '2026-08-02T12:00:00Z'
 
 const HEALTHY_TREE: Record<string, string> = {
   '/repo/fork/adaptations.json': MANIFEST,
@@ -91,7 +104,11 @@ function harness(overrides: {
     runner: (command, args) => {
       const key = [command, ...args].join(' ')
       calls.push(key)
-      return commands[key] ?? { code: 0, stdout: '', stderr: '' }
+      if (key in commands) return commands[key]
+      // The PR-create key carries the whole body, so it is matched by prefix.
+      if (key.startsWith('gh pr create ')) return { code: 0, stdout: `${PR_URL}\n`, stderr: '' }
+      if (key.startsWith('gh pr list ')) return { code: 0, stdout: '[]\n', stderr: '' }
+      return { code: 0, stdout: '', stderr: '' }
     },
     fs: {
       exists: (path) => path in files || path in written,
@@ -661,5 +678,185 @@ describe('emitAlert', () => {
 
     expect(result.sent).toBe(false)
     expect(result.detail).toContain('HTTP 403')
+  })
+})
+
+describe('sync-pr and status', () => {
+  it('writes a green status with the PR URL when the sync branch passes and the PR is open', () => {
+    const { deps, written, calls } = harness({
+      files: SYNC_BRANCH_TREE,
+      commands: { 'git remote get-url origin': { code: 0, stdout: FORK_ORIGIN, stderr: '' } },
+      env: SCRATCH_DB_ENV,
+      now: OPEN_DAY,
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.plumbingProblems).toEqual([])
+    expect(outcome.exitCode).toBe(EXIT.ok)
+    expect(calls).toContain('git push origin fork-sync/upstream')
+    const status = parseStatus(written['/repo/fork/state/status.json'])
+    expect(status).toMatchObject({
+      schemaVersion: 1,
+      outcome: 'green',
+      prUrl: PR_URL,
+      upstreamSha: 'abc1234',
+      commitsBehind: 0,
+      daysSinceLastGreenSync: null,
+      errorSummary: null,
+      timestamp: '2026-08-02T12:00:00.000Z',
+      lastGreenAt: '2026-08-02T12:00:00.000Z',
+    })
+  })
+
+  it('does not touch the status file or any branch unless --sync-pr is passed', () => {
+    const { deps, written, calls } = harness({ now: OPEN_DAY })
+
+    run(deps, options('sync'))
+
+    expect(written['/repo/fork/state/status.json']).toBeUndefined()
+    expect(calls.some((c) => c.startsWith('git worktree add'))).toBe(false)
+    expect(calls.some((c) => c.startsWith('git push'))).toBe(false)
+  })
+
+  it('defers the week inside the VAT freeze: no branch, no PR, no alarm, and no green stamp', () => {
+    const { deps, written, calls } = harness({
+      files: SYNC_BRANCH_TREE,
+      env: SCRATCH_DB_ENV,
+      now: '2026-08-22T12:00:00Z',
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.exitCode).toBe(EXIT.ok)
+    expect(outcome.notes.join(' ')).toContain('deferred')
+    expect(calls.some((c) => c.startsWith('git worktree add') || c.startsWith('git push'))).toBe(false)
+    const status = parseStatus(written['/repo/fork/state/status.json'])
+    expect(status).toMatchObject({ outcome: 'deferred', prUrl: null, errorSummary: null, lastGreenAt: null })
+  })
+
+  it('writes a red status with the reason when the merge conflicts, and exits as plumbing', () => {
+    const { deps, written } = harness({
+      files: SYNC_BRANCH_TREE,
+      commands: {
+        'git remote get-url origin': { code: 0, stdout: FORK_ORIGIN, stderr: '' },
+        'git merge --no-ff --no-edit upstream/main': { code: 1, stdout: '', stderr: 'CONFLICT' },
+        'git diff --name-only --diff-filter=U': { code: 0, stdout: 'lib/a.ts\n', stderr: '' },
+      },
+      env: SCRATCH_DB_ENV,
+      now: OPEN_DAY,
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.exitCode).toBe(EXIT.plumbing)
+    const status = parseStatus(written['/repo/fork/state/status.json'])
+    expect(status).toMatchObject({ outcome: 'red', prUrl: null, lastGreenAt: null })
+    expect(status?.errorSummary).toContain('conflicts in 1 file(s): lib/a.ts')
+  })
+
+  it('alarms when the fork is more than 50 commits behind upstream, even on a green week', () => {
+    const { deps } = harness({
+      commands: { 'git rev-list --count HEAD..upstream/main': { code: 0, stdout: '51\n', stderr: '' } },
+      now: OPEN_DAY,
+    })
+
+    const outcome = run(deps, options('sync'))
+
+    expect(outcome.exitCode).toBe(EXIT.adaptation)
+    expect(outcome.adaptationAlarms.join(' ')).toContain('51 commits behind')
+  })
+
+  it('alarms when the last green sync is more than 14 days old, and reports that gap in the status', () => {
+    const { deps, written } = harness({
+      commands: { 'git remote get-url origin': { code: 0, stdout: FORK_ORIGIN, stderr: '' } },
+      files: {
+        ...SYNC_BRANCH_TREE,
+        '/repo/fork/state/status.json': JSON.stringify({
+          schemaVersion: 1,
+          outcome: 'green',
+          prUrl: PR_URL,
+          upstreamSha: 'abc1234',
+          commitsBehind: 0,
+          daysSinceLastGreenSync: 0,
+          errorSummary: null,
+          timestamp: '2026-07-01T04:17:00.000Z',
+          lastGreenAt: '2026-07-01T04:17:00.000Z',
+        }),
+      },
+      env: SCRATCH_DB_ENV,
+      now: OPEN_DAY,
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.exitCode).toBe(EXIT.adaptation)
+    expect(outcome.adaptationAlarms.join(' ')).toContain('[distance] the last green sync was 32.3 days ago')
+    const status = parseStatus(written['/repo/fork/state/status.json'])
+    expect(status).toMatchObject({ outcome: 'green', daysSinceLastGreenSync: 32.3 })
+  })
+})
+
+describe('the open sync PR in the status file', () => {
+  const OPEN_PR_LIST = 'gh pr list --repo Tyrberg/accounted --head fork-sync/upstream --base main --state open --json url'
+  const OPEN_PR = { code: 0, stdout: '[{"url":"https://github.com/Tyrberg/accounted/pull/41"}]', stderr: '' }
+
+  it('reports the open PR on a red week even though this run pushed nothing', () => {
+    const { deps, written, calls } = harness({
+      files: SYNC_BRANCH_TREE,
+      commands: {
+        'git remote get-url origin': { code: 0, stdout: FORK_ORIGIN, stderr: '' },
+        'git merge --no-ff --no-edit upstream/main': { code: 1, stdout: '', stderr: 'CONFLICT' },
+        'git diff --name-only --diff-filter=U': { code: 0, stdout: 'lib/a.ts\n', stderr: '' },
+        [OPEN_PR_LIST]: OPEN_PR,
+      },
+      env: SCRATCH_DB_ENV,
+      now: OPEN_DAY,
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.exitCode).toBe(EXIT.plumbing)
+    expect(calls.some((c) => c.startsWith('git push'))).toBe(false)
+    expect(calls.some((c) => c.startsWith('gh pr create') || c.startsWith('gh pr edit'))).toBe(false)
+    expect(parseStatus(written['/repo/fork/state/status.json'])).toMatchObject({
+      outcome: 'red',
+      prUrl: 'https://github.com/Tyrberg/accounted/pull/41',
+      lastGreenAt: null,
+    })
+  })
+
+  it('reports the open PR on a deferred week, without making the deferred week red', () => {
+    const { deps, written } = harness({
+      files: SYNC_BRANCH_TREE,
+      commands: { [OPEN_PR_LIST]: OPEN_PR },
+      env: SCRATCH_DB_ENV,
+      now: '2026-08-22T12:00:00Z',
+    })
+
+    const outcome = run(deps, options('sync', { syncPr: true }))
+
+    expect(outcome.exitCode).toBe(EXIT.ok)
+    expect(parseStatus(written['/repo/fork/state/status.json'])).toMatchObject({
+      outcome: 'deferred',
+      prUrl: 'https://github.com/Tyrberg/accounted/pull/41',
+      errorSummary: null,
+    })
+  })
+
+  it('reports the open PR when the manifest cannot be read, so the red status still says what is open', () => {
+    const { deps, written } = harness({
+      files: { ...SYNC_BRANCH_TREE, '/repo/fork/adaptations.json': '__missing__' },
+      commands: { [OPEN_PR_LIST]: OPEN_PR },
+      env: SCRATCH_DB_ENV,
+      now: OPEN_DAY,
+    })
+
+    run(deps, options('sync', { syncPr: true }))
+
+    expect(parseStatus(written['/repo/fork/state/status.json'])).toMatchObject({
+      outcome: 'red',
+      prUrl: 'https://github.com/Tyrberg/accounted/pull/41',
+    })
   })
 })

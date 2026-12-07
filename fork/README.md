@@ -277,9 +277,14 @@ What it cannot do is look at upstream, because CI has no `upstream` remote.
 
 ```bash
 npx tsx fork/cli.ts verify                     # offline: manifest + our tree
-npx tsx fork/cli.ts sync --upstream-gates      # the weekly routine
+npx tsx fork/cli.ts sync --upstream-gates      # the check-only routine
+npx tsx fork/cli.ts sync --upstream-gates --sync-pr   # the weekly routine: also builds the sync PR
 npx tsx fork/cli.ts status                     # is the schedule still alive?
 ```
+
+`--sync-pr` adds the sync-PR step described in [The weekly sync PR](#the-weekly-sync-pr)
+below, and writes [the status file](#the-status-file). Without it the run is
+check-only, as before.
 
 `sync` first checks that the remote named in the manifest actually points at
 the repository the manifest declares (`erp-mafia/accounted`) — a remote's name
@@ -297,7 +302,7 @@ code rather than inferred from ours.
 | ---- | ---------------------------------------------------------------------- |
 | 0    | Everything checked, nothing wrong.                                     |
 | 1    | Usage error, reserved for the launcher so a crash is never read as an alarm. |
-| 2    | **An adaptation alarm.** One of ours broke, vanished, or something undeclared appeared. |
+| 2    | **An adaptation alarm.** One of ours broke, vanished, or something undeclared appeared. Also the distance alarms: more than 50 upstream commits behind, or more than 14 days since the last green sync. |
 | 3    | A gate went red.                                                       |
 | 4    | The run could not look: no remote, fetch failed, worktree failed, dev tooling missing. |
 
@@ -317,11 +322,13 @@ anything the flags told it not to do. Nothing is hidden by the ranking.
 # than pretending.
 PATH=/usr/local/bin:/usr/bin:/bin
 FORK_SYNC_HEARTBEAT_URL=https://hc-ping.com/REPLACE-WITH-YOUR-CHECK-UUID
-17 4 * * 1 deploy cd /opt/projects/accounted && set -a && { [ ! -r /etc/accounted-fork-sync.env ] || . /etc/accounted-fork-sync.env; } && set +a && npx tsx fork/cli.ts sync --upstream-gates >> fork/state/sync.log 2>&1 && curl -fsS --max-time 10 "$FORK_SYNC_HEARTBEAT_URL" >/dev/null
+17 4 * * 1 deploy cd /opt/projects/accounted && set -a && { [ ! -r /etc/accounted-fork-sync.env ] || . /etc/accounted-fork-sync.env; } && set +a && npx tsx fork/cli.ts sync --upstream-gates --sync-pr >> fork/state/sync.log 2>&1 && curl -fsS --max-time 10 "$FORK_SYNC_HEARTBEAT_URL" >/dev/null
 ```
 
 Replace `deploy` with the user that owns the clone, and end the file with a
-newline: cron ignores a last line without one. The alert channel is an operator
+newline: cron ignores a last line without one. The same env file may hold
+`FORK_SYNC_SCRATCH_DATABASE_URL` (see [The weekly sync PR](#the-weekly-sync-pr));
+it is a credential, so it stays in that 0600 file and out of this repository. The alert channel is an operator
 card, chosen after the operator dropped the private alert repo on 2026-12-04:
 put one line, `FORK_SYNC_ALERT_WEBHOOK_URL=<the https intake that turns the
 POST into an operator card>`, in `/etc/accounted-fork-sync.env`, owned by the
@@ -354,6 +361,107 @@ at all, so a scheduled workflow committed here would never fire; and
 merge surface of the exact kind section 4 exists to avoid. The clone that needs
 watching is on the box, and so is the job that watches it.
 
+### The weekly sync PR
+
+`sync --sync-pr` keeps one sync branch, `fork-sync/upstream`, and one open PR for
+it against `Tyrberg/accounted` `main`. Each run:
+
+1. Fetches `origin`, then reads the branch's tip on origin (`ls-remote`). If the
+   branch exists, the run builds on that tip, so a fix someone pushed to it after
+   a red week is kept. If it does not, the run starts from `origin/main`. In a
+   scratch worktree outside the checkout it merges `origin/main` (only when the
+   branch already exists) and then upstream, both with `--no-ff`. A conflict
+   aborts the merge and names the conflicting files. Nothing is pushed.
+2. Runs `npm ci`, then the **migration upgrade**. Every migration in the branch
+   that the scratch copy's `supabase_migrations.schema_migrations` does not record
+   is applied to that copy with `psql -v ON_ERROR_STOP=1`, in version order, and
+   recorded there, the way the deploy applies it. Then every fork gate and
+   `npm run test:pg` run against the copy. The copy is named by
+   `FORK_SYNC_SCRATCH_DATABASE_URL`, a credential that is passed to psql and to the
+   suite and is never read from the inherited environment. If it is not set, both
+   migration steps are skipped with that reason, which makes the week red. If a
+   migration fails, `test:pg` is not run, and the copy is left partly migrated, so
+   it must be re-provisioned before the next run can be trusted.
+3. Pushes with `git push origin fork-sync/upstream`, a plain fast-forward. It
+   never forces. Every run builds on the branch's remote tip, so a remote tip that
+   moved while the run was building is refused, which makes the week red rather
+   than overwriting anyone's commit. The push happens only when every gate passed,
+   so a red branch is never pushed.
+4. Opens the PR, or edits the open one, through `gh pr list/create/edit`, pinned to
+   `Tyrberg/accounted`, the sync branch and `main`.
+
+**What the migration upgrade proves, and what it does not.** It proves that the
+branch's new migrations apply, in order and without error, on top of the real
+data in the scratch copy, and that the pg-real suite passes on the result. It
+does **not** prove that the VAT, income statement and balance sheet figures for
+closed periods are unchanged by the migrations. That comparison is not in this
+routine (see section 10). Nothing in the PR or the status file may say otherwise.
+
+The PR body says the same thing.
+
+The routine never merges the PR. Merging is a separate decision, and nothing in
+`fork/` makes it.
+
+**The freeze window.** A run does not touch the sync branch or the PR when:
+
+- the day, in Europe/Stockholm, is within 7 days before the VAT deadline on the
+  12th or the 26th, the deadline day included (the 5th to the 12th and the 19th to
+  the 26th);
+- or `FORK_SYNC_CLOSING_IN_PROGRESS=1` is set, while a year-end closing runs.
+
+Such a week is **deferred**: neither green nor red, so it queues no fix. The
+distance alarms still apply. A Monday schedule can land in a window; the next
+Monday outside it gets the sync.
+
+**Environment.** `FORK_SYNC_SCRATCH_DATABASE_URL` and
+`FORK_SYNC_CLOSING_IN_PROGRESS` are read from the cron environment only; neither
+has a default.
+
+### The status file
+
+`fork/state/status.json` is written by every `sync --sync-pr` run, and by no
+other command. It is per checkout and gitignored with the rest of `fork/state/`.
+Its schema is version 1. A reader must refuse any other version rather than guess:
+`parseStatus` in [`fork/lib/status.ts`](lib/status.ts) does exactly that.
+
+```json
+{
+  "schemaVersion": 1,
+  "outcome": "green",
+  "prUrl": "https://github.com/Tyrberg/accounted/pull/42",
+  "upstreamSha": "abc1234def567890abc1234def567890abc1234d",
+  "commitsBehind": 34,
+  "daysSinceLastGreenSync": 7.2,
+  "errorSummary": null,
+  "timestamp": "2026-12-07T04:17:00.000Z",
+  "lastGreenAt": "2026-12-07T04:17:00.000Z"
+}
+```
+
+| Field                    | Type             | Meaning                                                                                              |
+| ------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `schemaVersion`          | `1`              | The schema version. Anything else is unreadable.                                                     |
+| `outcome`               | string           | `green`: every gate passed in the branch, it was pushed, and its PR is open at `upstreamSha`. `red`: something failed in this run. The branch may or may not have been pushed, and `prUrl` is whatever sync PR is open after the run, which can be at an older upstream tip. Only `green` means the PR is at `upstreamSha`. `deferred`: inside the freeze window, so the branch was not touched. Neither green nor red. |
+| `prUrl`                  | string or null   | The sync PR's URL when one is open after this run, otherwise null. After a red run it can be an older PR that this run did not update, and nothing in `fork/` closes it. |
+| `upstreamSha`            | string or null   | Upstream's tip as read by this run, or null when upstream was not read.                              |
+| `commitsBehind`          | number or null   | Upstream commits not in this checkout, or null when unknown.                                         |
+| `daysSinceLastGreenSync` | number or null   | Days from the previous green run to this run, or null when there has been no green run. Measured before this run, so the run that ends a long gap still reports it. |
+| `errorSummary`           | string or null   | When `red`: one line per reason, joined with `; `. Otherwise null.                                   |
+| `timestamp`              | ISO 8601 string  | When this run started.                                                                               |
+| `lastGreenAt`            | ISO 8601 or null | When the last green run happened, or null when there has never been one.                            |
+
+`lastGreenAt` is the last green **run**, not the last merge. A green PR that
+waits unmerged for weeks does not raise `daysSinceLastGreenSync` by itself, so the
+commit-distance alarm is what catches that case.
+
+**The distance alarms** are added to the run's alarms, which exits 2 and reaches
+the alert channel, when either limit is passed: more than 50 `commitsBehind`, or
+more than 14 `daysSinceLastGreenSync`. They do not turn the week red. A green PR
+awaiting its merge would otherwise queue a fix task every week.
+
+Anything that reads this file, such as the operator's scheduler, does so
+independently. `fork/` does not call it, and nothing in `fork/` queues work from it.
+
 ### How it makes noise
 
 1. **Exit code**, for whatever wrapper runs it.
@@ -381,14 +489,24 @@ watching is on the box, and so is the job that watches it.
 
 ### What it will never do
 
-The routine only issues git commands from a read-only allowlist in
+The routine only issues git commands from an allowlist in
 [`fork/lib/git.ts`](lib/git.ts): `fetch`, `show`, `diff`, `rev-parse`,
 `rev-list`, `log`, `remote` (including `remote get-url`), and the two
-`worktree` calls that build and remove
-the scratch checkout outside the repository. `merge`, `rebase`, `checkout`,
-`reset`, `pull`, `push`, `commit`, `add`, `clean` and `stash` are refused, and a
-test walks a full run to prove none of them is ever issued. Taking the upgrade
-is a human decision; the routine only tells you what it would cost.
+`worktree` calls that build and remove the scratch checkout outside the
+repository. Its only writes are the sync-PR entries, and each is pinned to one
+shape: `ls-remote origin refs/heads/fork-sync/upstream` (read first),
+`ls-tree -r --name-only HEAD -- supabase/migrations` (in the scratch worktree),
+`worktree add -B fork-sync/upstream <scratch> <origin/main, or the branch's own
+remote tip>`, `merge --no-ff --no-edit` of `origin/main` or of `upstream/...`
+(in the scratch worktree), `merge --abort`, and `push origin fork-sync/upstream`,
+a fast-forward that runs only after every gate has passed. The scratch copy of
+the database is touched only through `psql` with `FORK_SYNC_SCRATCH_DATABASE_URL`
+as its connection, and never with the inherited `DATABASE_URL`. A plain `merge`,
+`rebase`, `checkout`, `reset`, `pull`, `commit`, `add`, `clean`, `stash`, a force
+push, a push of any other ref, and anything aimed at upstream are refused, and
+tests walk full runs to prove that. The PR's `gh` calls are pinned the same way.
+Taking the upgrade is a human decision; the routine builds the branch that makes
+the decision cheap and tells you what it would cost.
 
 ---
 
@@ -578,12 +696,20 @@ Nothing in this repository can do any of that, and nothing here should try.
 Everything below is real work that this directory does not perform, listed so
 it cannot be mistaken for done.
 
+The catch-up order of 2026-12-06 (operator decision, Del 1 and Del 3) is **not
+done by this change**, and neither is the done condition it sets: 0 commits
+behind upstream, the new image running in prod, and one green weekly sync. This
+change adds the local sync step, its alarms and its tests. The rows below are the
+hand-off for the rest, and none of them is reachable from code in this repository alone.
+
 | What                                              | Who / where                                  |
 | ------------------------------------------------- | -------------------------------------------- |
 | Install the crontab from section 5 on the box     | Whoever administers `/opt/projects/accounted` |
 | Put the operator card intake URL as `FORK_SYNC_ALERT_WEBHOOK_URL=...` into `/etc/accounted-fork-sync.env` (cron user, mode 0600), install the section 5 schedule line that loads it, and remove `FORK_SYNC_ALERT_REPO=Tyrberg/accounted` there (issues are disabled in that repo, so every exit 2 since 2026-10-26 reached nobody). The run POSTs `{"title": ..., "body": ...}` as JSON; if the intake wants another shape, a thin relay on the box maps it. Verify by running `FORK_SYNC_ALERT_WEBHOOK_URL=<url> npx tsx fork/cli.ts sync --skip-gates` once against a red state and seeing the card. Until then an exit 2 shows up only as an `ALERT NOT DELIVERED` line in `fork/state/sync.log` | The operator. Nothing in this repository can set it, and the intake URL is not in the repo |
 | Create the external heartbeat check and set `FORK_SYNC_HEARTBEAT_URL` in `/etc/cron.d/accounted-fork-sync`. Checked 2026-12-04: the installed crontab has no heartbeat line and says "Ingen hc-ping-URL konfigurerad annu", so the dead-man's switch is NOT live and no alarm has come from it | Same |
 | First real `sync` run against a checkout that has the `upstream` remote | Same. Until then the upstream half of the routine has never executed end to end |
+| Create the scratch copy of the production database and set `FORK_SYNC_SCRATCH_DATABASE_URL` in `/etc/accounted-fork-sync.env`, and install `psql` on the box (the migration upgrade step needs it). Until then the migration steps are skipped, so every weekly sync PR run is red with that reason and no PR is opened. The copy is a backup restore, which this repository does not perform | The operator. Nothing in this repository creates the copy
+| Give the box a git identity (`user.name`, `user.email`) for the sync-branch merge commit. Without one the merge fails and the week is red | Whoever administers the clone |
 | Decide q657-1 (pin the image vs take the migrations) | Operator, per section 3                     |
 | The 611-migration schema jump, if any environment is still on the old schema | Follows from q657-1  |
 | Revoke and remove the GitLab `glpat-` token       | Whoever has GitLab admin, per section 9       |
@@ -594,6 +720,12 @@ it cannot be mistaken for done.
 | Underlagsjakt: the upload option in the answer form is OFF (not shown, and `POST /svar/underlag` answers 403) until `UNDERLAGSJAKT_UPLOAD_ENABLED=true` is set in the Accounted box's `.env`. Set it only after bertil's `mottak_svar_fran_ui` reads answer version 1.5 and the `uppladdat_underlag` svarstyp (spec: docs/underlagsjakt-export-schema.md, "Answers"). Only an answer file that holds an upload is written as 1.5; every other file stays 1.4, so nothing changes for bertil before then. Until it is on, the operator still has no way to hand over the receipt in the form | Whoever takes the bertil task, then whoever administers the Accounted box. Nothing in this repository can change bertil or the box |
 | Underlagsjakt: choosing more than one document for a `val_kandidat` answer (e.g. one payment, two people's löneunderlag) is OFF: the form stays single-choice, and a second selection is refused with 403 `FEATURE_DISABLED`, until `UNDERLAGSJAKT_MULTI_KANDIDAT_ENABLED=true` is set in the Accounted box's `.env`. Set it only after bertil's `mottak_svar_fran_ui` reads answer version 1.6 and the `vald_kandidater` field (spec: docs/underlagsjakt-export-schema.md, "val_kandidat with more than one document"). Only an answer file where a `val_kandidat` beslut actually chose more than one document is written as 1.6; every other file stays 1.4/1.5, so nothing changes for bertil before then. Until it is on, the löneutbetalning case is still forced to a single choice: one of the two löneunderlag is chosen and the other stays without a linked document | Whoever takes the bertil task, then whoever administers the Accounted box. Nothing in this repository can change bertil or the box |
 | Underlagsjakt: the "reglerar en bokförd skuld" answer (a payment that settles a debt already booked in a prior verifikat, e.g. a lön payout against 2893) is OFF: the mode is not shown, and `POST /svar` answers 403 `FEATURE_DISABLED` on `reglerar_skuld`, until `UNDERLAGSJAKT_REGLERAR_SKULD_ENABLED=true` is set in the Accounted box's `.env`. Set it only after bertil's `mottak_svar_fran_ui` reads answer version 1.7 and the `reglerar_skuld` svarstyp (spec: docs/underlagsjakt-export-schema.md, "reglerar_skuld"), and books each verifikat's description ending with `(netto via avräkning)`, matching the operator's convention for avräkningskonto payouts. Only an answer file that holds a `reglerar_skuld` beslut is written as 1.7; every other file stays 1.4/1.5/1.6, so nothing changes for bertil before then. Until it is on, a payment settling an already-booked debt (e.g. löneutbetalning against an avräkningskonto) has no correct answer in the form and risks being booked as a duplicate cost | Whoever takes the bertil task, then whoever administers the Accounted box. Nothing in this repository can change bertil or the box |
+| Del 1 catch-up, step 1: a sync branch from upstream `main` that moves the fork's own files (the underlagsjakt extension, company-move) to upstream's `src/` layout and resolves the conflicts (34 files at 2026-11-18). Fork code stays in the extension and preset layer (section 4). This change does not do it, and `fork/adaptations.json` still names the pre-`src/` paths | Whoever runs the catch-up, on a branch cut from `fork-sync/upstream` |
+| Del 1 catch-up, step 2: a fresh backup of the production database, every new upstream migration run against a copy of it, and the VAT, income statement and balance sheet per company compared before and after for every closed period. Then one restore of that backup as a test. The migration upgrade step of the weekly sync proves only that the migrations apply, not that the figures hold | The operator, with the scratch copy. Nothing in `fork/` runs the comparison |
+| Del 1 catch-up, step 3: review until clean, then an independent second review as the final gate, then merge and deploy the image built from the fork's `main`. Deploy needs the owner's OK on the figures from step 2. Never sync or deploy within 7 days before the 12th or 26th, or during a year-end closing (the freeze in section 5 applies to the sync branch, not to the deploy) | Whoever runs the catch-up; the owner gives the OK |
+| Del 3: the fork-only fixes that are still not proposed upstream (`upstream.status` is `planned` in `fork/adaptations.json`): `migration-registration-links-fixed-fx`, `docker-cron-entrypoint-hardening`, `invoice-inbox-mail-intake`, `vitest-include-tsx`, `invoice-issuance-open-period`, `locked-period-document-attach`, `operational-report-pdfs`, `vat-ruta-08-and-unmapped-revenue`, `dimension-retag-closed-period-restore`, `v1-bank-import-settlement-account`, `enable-banking-no-merchant-label`. Each general one goes upstream as a neutral pull request (section 7), without names or references to private work | Whoever takes the Del 3 task |
+| Acting on `fork/state/status.json`: reading it, queuing a fix task when red, notifying the operator, and the gated merge sweep. None of that is in this repository. The file is written and documented here; the wiring lives in the operations automation outside this repository | The operations automation that reads the file |
+| Closing or marking a sync PR that a red week leaves open at an older tip. This routine reports it in `prUrl` and does not close it | The operations automation that reads `fork/state/status.json`, or the operator |
 
 ---
 

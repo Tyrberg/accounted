@@ -33,6 +33,13 @@ export interface GateSpec {
    * alarm gets ignored.
    */
   requires: readonly { path: string; label: string }[]
+  /**
+   * Name of the environment variable that holds the URL of a scratch database
+   * copy. When set, the gate runs with that URL as DATABASE_URL and is skipped
+   * (never run against the inherited one) if the variable is absent. A
+   * database gate must not be able to reach production by accident.
+   */
+  scratchDatabaseEnv?: string
 }
 
 export const GATES: readonly GateSpec[] = [
@@ -57,9 +64,26 @@ export const GATES: readonly GateSpec[] = [
   },
 ]
 
+/**
+ * What the sync branch must pass before its PR is pushed: every fork gate, plus
+ * the pg-real suite. It runs against a scratch copy of the production database,
+ * named by FORK_SYNC_SCRATCH_DATABASE_URL, after the migration upgrade step in
+ * fork/lib/sync-pr.ts has applied the branch's new migrations to that copy.
+ */
+export const SYNC_BRANCH_GATES: readonly GateSpec[] = [
+  ...GATES,
+  {
+    id: 'npm run test:pg',
+    command: 'npm',
+    args: ['run', 'test:pg'],
+    requires: [{ path: 'node_modules/vitest', label: 'vitest' }],
+    scratchDatabaseEnv: 'FORK_SYNC_SCRATCH_DATABASE_URL',
+  },
+]
+
 export type GateStatus = 'pass' | 'fail' | 'skipped'
 
-export type TreeLabel = 'fork tree' | 'upstream tip'
+export type TreeLabel = 'fork tree' | 'upstream tip' | 'sync branch'
 
 export interface GateResult {
   gate: string
@@ -76,9 +100,13 @@ export interface RunGatesOptions {
   tree: TreeLabel
   /** Resolve a repo-relative path inside `cwd`. Injected so tests stay platform-free. */
   resolve: (cwd: string, relative: string) => string
+  /** Defaults to {@link GATES}. */
+  gates?: readonly GateSpec[]
+  /** The routine's environment, consulted for scratchDatabaseEnv. */
+  env?: Record<string, string | undefined>
 }
 
-function tail(result: CommandResult): string {
+export function tail(result: CommandResult): string {
   const text = `${result.stdout}\n${result.stderr}`.trim()
   if (text === '') return 'no output'
   const lines = text.split('\n')
@@ -86,7 +114,7 @@ function tail(result: CommandResult): string {
 }
 
 export function runGates(options: RunGatesOptions): GateResult[] {
-  return GATES.map((gate) => {
+  return (options.gates ?? GATES).map((gate) => {
     const missing = gate.requires.filter(
       (requirement) => !options.fs.exists(options.resolve(options.cwd, requirement.path)),
     )
@@ -98,9 +126,23 @@ export function runGates(options: RunGatesOptions): GateResult[] {
         detail: `not run in the ${options.tree}: ${missing.map((m) => m.label).join(', ')} not installed`,
       }
     }
+    let env: Record<string, string> | undefined
+    if (gate.scratchDatabaseEnv !== undefined) {
+      const url = options.env?.[gate.scratchDatabaseEnv]
+      if (url === undefined || url.trim() === '') {
+        return {
+          gate: gate.id,
+          tree: options.tree,
+          status: 'skipped' as const,
+          detail: `not run in the ${options.tree}: ${gate.scratchDatabaseEnv} is not set, so there is no scratch copy of the production database to migrate`,
+        }
+      }
+      env = { DATABASE_URL: url.trim() }
+    }
     const result = options.runner(gate.command, gate.args, {
       cwd: options.cwd,
       timeoutMs: GATE_TIMEOUT_MS,
+      env,
     })
     return {
       gate: gate.id,

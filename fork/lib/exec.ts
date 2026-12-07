@@ -18,6 +18,12 @@ export interface RunOptions {
   cwd: string
   /** Hard ceiling so a hung gate cannot wedge a scheduled run forever. */
   timeoutMs?: number
+  /**
+   * Variables set on top of the inherited environment for this one command.
+   * Used to point the pg-real gate at the scratch database, which must win
+   * over any DATABASE_URL the box inherits.
+   */
+  env?: Record<string, string>
 }
 
 export type Runner = (command: string, args: readonly string[], options: RunOptions) => CommandResult
@@ -35,6 +41,7 @@ export function createNodeRunner(): Runner {
       encoding: 'utf8',
       timeout: options.timeoutMs,
       maxBuffer: 64 * 1024 * 1024,
+      env: options.env === undefined ? process.env : { ...process.env, ...options.env },
     })
     if (result.error) {
       return { code: -1, stdout: result.stdout ?? '', stderr: String(result.error.message) }

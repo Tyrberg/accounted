@@ -33,6 +33,44 @@ describe('the git allowlist', () => {
     expect(isAllowedGitInvocation(['worktree', 'remove', '--force', '/tmp/x'])).toBe(true)
   })
 
+  it('permits the sync-PR writes only in their pinned shapes', () => {
+    expect(isAllowedGitInvocation(['worktree', 'add', '-B', 'fork-sync/upstream', '/tmp/x', 'origin/main'])).toBe(true)
+    expect(isAllowedGitInvocation(['merge', '--no-ff', '--no-edit', 'upstream/main'])).toBe(true)
+    expect(isAllowedGitInvocation(['merge', '--abort'])).toBe(true)
+    expect(isAllowedGitInvocation(['diff', '--name-only', '--diff-filter=U'])).toBe(true)
+    expect(isAllowedGitInvocation(['push', 'origin', 'fork-sync/upstream'])).toBe(true)
+    expect(isAllowedGitInvocation(['fetch', '--no-tags', 'origin'])).toBe(true)
+  })
+
+  it('permits the sync branch to be built on its remote tip, which it reads first, and our main merged in', () => {
+    expect(isAllowedGitInvocation(['ls-remote', 'origin', 'refs/heads/fork-sync/upstream'])).toBe(true)
+    expect(isAllowedGitInvocation(['worktree', 'add', '-B', 'fork-sync/upstream', '/tmp/x', '0123456789abcdef0123456789abcdef01234567'])).toBe(true)
+    expect(isAllowedGitInvocation(['merge', '--no-ff', '--no-edit', 'origin/main'])).toBe(true)
+    expect(isAllowedGitInvocation(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'supabase/migrations'])).toBe(true)
+  })
+
+  it('refuses every write that is not pinned to the sync branch, base, remote or upstream', () => {
+    const forbidden = [
+      ['worktree', 'add', '-B', 'main', '/tmp/x', 'origin/main'],
+      ['worktree', 'add', '-B', 'fork-sync/upstream', '/tmp/x', 'main'],
+      ['merge', 'upstream/main'],
+      ['merge', '--no-ff', '--no-edit', 'origin/main', 'extra'],
+      ['merge', '--no-ff', '--no-edit', 'upstream/main', 'extra'],
+      ['push', '--force-with-lease', 'origin', 'fork-sync/upstream'],
+      ['push', '--force', 'origin', 'fork-sync/upstream'],
+      ['push', 'upstream', 'fork-sync/upstream'],
+      ['push', 'origin', 'main'],
+      ['worktree', 'add', '-B', 'fork-sync/upstream', '/tmp/x', 'not-a-sha'],
+      ['ls-remote', 'upstream', 'refs/heads/fork-sync/upstream'],
+      ['ls-remote', 'origin', 'refs/heads/main'],
+      ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'app'],
+      ['diff', '--name-only', '--diff-filter=U', 'extra'],
+    ]
+    for (const args of forbidden) {
+      expect(isAllowedGitInvocation(args)).toBe(false)
+    }
+  })
+
   it('refuses anything that could move HEAD, stage work or rewrite history', () => {
     const forbidden = [
       ['merge', 'upstream/main'],
