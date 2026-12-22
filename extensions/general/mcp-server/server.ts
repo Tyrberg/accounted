@@ -63,6 +63,11 @@ import { eventBus } from '@/lib/events/bus'
 import { getVatRules, getPermittedVatRates, getArticleVatRateAdoptionSet } from '@/lib/invoices/vat-rules'
 import { validateDeductionLines } from '@/lib/invoices/rot-rut-rules'
 import { computeLineNet } from '@/lib/invoices/line-amounts'
+import {
+  EMAIL_PATTERN,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
+  resolveSeparateInvoiceRecipients,
+} from '@/lib/invoices/email-recipients'
 import { resolveSupplierInvoiceExchangeRate } from '@/lib/currency/supplier-invoice-rate'
 import { getBranding } from '@/lib/branding/service'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
@@ -8254,6 +8259,12 @@ export const tools: McpTool[] = [
       additionalProperties: false,
       properties: {
         invoice_id: { type: 'string', description: 'UUID of the invoice to send' },
+        separate_recipients: {
+          type: 'array',
+          items: { type: 'string', format: 'email' },
+          maxItems: 20,
+          description: 'Each gets its own email (only that address, no copies), plus the customer\'s separate list. Owner/admin.',
+        },
       },
       required: ['invoice_id'],
     },
@@ -8273,13 +8284,33 @@ export const tools: McpTool[] = [
       const customer = invoice.customer as Customer
       if (!customer.email) throw new Error('Customer has no email address. Update customer details first.')
 
+      const requestedSeparate = args.separate_recipients
+      if (
+        requestedSeparate !== undefined
+        && (!Array.isArray(requestedSeparate)
+          || requestedSeparate.length > MAX_INVOICE_EMAIL_RECIPIENTS
+          || requestedSeparate.some((address) => typeof address !== 'string' || !EMAIL_PATTERN.test(address.trim())))
+      ) {
+        throw new Error(`separate_recipients must be at most ${MAX_INVOICE_EMAIL_RECIPIENTS} valid email addresses.`)
+      }
+      const separateRecipients = (requestedSeparate as string[] | undefined)?.map((address) => address.trim()) ?? []
+      const separatePreview = resolveSeparateInvoiceRecipients({
+        customerSeparate: customer.invoice_email_separate_addresses,
+        requestSeparate: separateRecipients,
+      }).addresses
+
       return stagePendingOperation(supabase, companyId, userId, 'send_invoice',
-        `Skicka: ${invoice.invoice_number} till ${customer.email}`,
-        { invoice_id: invoiceId },
+        separatePreview.length > 0
+          ? `Skicka: ${invoice.invoice_number} till ${customer.email} + separat till ${separatePreview.join(', ')}`
+          : `Skicka: ${invoice.invoice_number} till ${customer.email}`,
+        separateRecipients.length > 0
+          ? { invoice_id: invoiceId, separate_recipients: separateRecipients }
+          : { invoice_id: invoiceId },
         {
           invoice_number: invoice.invoice_number,
           customer_name: customer.name,
           customer_email: customer.email,
+          separate_recipients: separatePreview,
           total: invoice.total,
           currency: invoice.currency,
         },

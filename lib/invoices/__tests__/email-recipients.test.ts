@@ -5,6 +5,7 @@ import {
   invoiceEmailRecipientCount,
   parseInvoiceRecipientText,
   resolveInvoiceEmailRecipients,
+  resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
 
 describe('resolveInvoiceEmailRecipients', () => {
@@ -130,3 +131,45 @@ describe('resolveInvoiceEmailRecipients', () => {
     ])
   })
 })
+
+describe('resolveSeparateInvoiceRecipients', () => {
+  const main = {
+    to: ['customer@example.com'],
+    cc: ['copy@example.com'],
+    bcc: ['archive@example.com'],
+  }
+
+  it('merges the customer list and the per-send list, customer first, without duplicates', () => {
+    expect(resolveSeparateInvoiceRecipients({
+      customerSeparate: ['tenant-b@example.com', ' Tenant-C@example.com '],
+      requestSeparate: ['tenant-c@example.com', 'tenant-d@example.com'],
+      main,
+    })).toEqual({
+      addresses: ['tenant-b@example.com', 'Tenant-C@example.com', 'tenant-d@example.com'],
+      collisions: [],
+    })
+  })
+
+  it('reports a separate address that is also To, CC or BCC on the main email', () => {
+    expect(resolveSeparateInvoiceRecipients({
+      customerSeparate: ['CUSTOMER@example.com'],
+      requestSeparate: ['copy@example.com', 'archive@example.com', 'ok@example.com'],
+      main,
+    })).toEqual({
+      addresses: ['ok@example.com'],
+      collisions: [
+        { address: 'CUSTOMER@example.com', field: 'customer_separate', conflicts_with: 'to' },
+        { address: 'copy@example.com', field: 'separate_recipients', conflicts_with: 'cc' },
+        { address: 'archive@example.com', field: 'separate_recipients', conflicts_with: 'bcc' },
+      ],
+    })
+  })
+
+  it('treats null and missing lists as none', () => {
+    expect(resolveSeparateInvoiceRecipients({ customerSeparate: null, main })).toEqual({
+      addresses: [],
+      collisions: [],
+    })
+  })
+})
+

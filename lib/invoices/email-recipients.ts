@@ -169,3 +169,69 @@ export function parseInvoiceRecipientText(value: string): string[] {
   const used = new Set<string>()
   return uniqueAddresses(value.split(/[\n,;]+/), used)
 }
+
+export interface SeparateInvoiceRecipientCollision {
+  address: string
+  field: 'separate_recipients' | 'customer_separate'
+  conflicts_with: 'to' | 'cc' | 'bcc'
+}
+
+export interface ResolvedSeparateInvoiceRecipients {
+  /** One email per address, in order: customer default first, then the request's. */
+  addresses: string[]
+  /** Separate addresses that are also on the main email (To, CC or BCC). */
+  collisions: SeparateInvoiceRecipientCollision[]
+}
+
+/**
+ * Resolve the recipients who each get the invoice as their own email.
+ *
+ * The customer's configured list and the per-send list are merged and
+ * de-duplicated case-insensitively. A separate recipient must not also be on
+ * the main email: that would deliver two copies to one person and, worse,
+ * show them the other recipients the separate email exists to hide. Such an
+ * address is reported as a collision, so the caller rejects the send before
+ * any number is allocated, the same contract as additional CC/BCC.
+ */
+export function resolveSeparateInvoiceRecipients(input: {
+  customerSeparate?: readonly string[] | null
+  requestSeparate?: readonly string[] | null
+  main?: ResolvedInvoiceEmailRecipients | null
+}): ResolvedSeparateInvoiceRecipients {
+  const occupied = new Map<string, SeparateInvoiceRecipientCollision['conflicts_with']>()
+  if (input.main) {
+    for (const address of input.main.to) occupied.set(normalizedKey(address), 'to')
+    for (const address of input.main.cc) {
+      const key = normalizedKey(address)
+      if (!occupied.has(key)) occupied.set(key, 'cc')
+    }
+    for (const address of input.main.bcc) {
+      const key = normalizedKey(address)
+      if (!occupied.has(key)) occupied.set(key, 'bcc')
+    }
+  }
+
+  const used = new Set<string>()
+  const addresses: string[] = []
+  const collisions: SeparateInvoiceRecipientCollision[] = []
+  const lists: Array<[SeparateInvoiceRecipientCollision['field'], readonly string[]]> = [
+    ['customer_separate', input.customerSeparate ?? []],
+    ['separate_recipients', input.requestSeparate ?? []],
+  ]
+  for (const [field, list] of lists) {
+    for (const rawAddress of list) {
+      const address = rawAddress.trim()
+      const key = normalizedKey(address)
+      if (!key || used.has(key)) continue
+      used.add(key)
+      const conflict = occupied.get(key)
+      if (conflict) {
+        collisions.push({ address, field, conflicts_with: conflict })
+        continue
+      }
+      addresses.push(address)
+    }
+  }
+
+  return { addresses, collisions }
+}

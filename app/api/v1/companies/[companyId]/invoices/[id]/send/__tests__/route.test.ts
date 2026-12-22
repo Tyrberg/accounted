@@ -106,6 +106,12 @@ vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTrackedInvoiceEmail(...args as [never]),
 }))
 
+const mockLoadSeparateResendContext = vi.fn()
+vi.mock('@/lib/invoices/separate-invoice-resend', () => ({
+  SEPARATE_RESEND_STATUSES: ['sent', 'overdue'],
+  loadSeparateResendContext: (...args: unknown[]) => mockLoadSeparateResendContext(...args),
+}))
+
 // Partial mock: the route's module graph reaches INVOICE_EMAIL_PLACEHOLDER_KEYS
 // through the company-settings staging schema, so keep the real exports and
 // stub only the render functions.
@@ -972,5 +978,264 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send honours defer_invo
     const body = await res.json()
     expect(body.data.preview.would_create_journal_entry).toBe(false)
     expect(body.data.preview.accounting_method).toBe('accrual')
+  })
+
+  describe('separate recipients', () => {
+    const SEPARATE_CUSTOMER = {
+      ...DRAFT_INVOICE.customer,
+      invoice_email_separate_addresses: ['tenant-b@example.com'],
+    }
+
+    function sendTo(body?: unknown, query = '') {
+      return sendInvoice(
+        makeRequest(
+          `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send${query}`,
+          body,
+        ),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+    }
+
+    it('sends one email per separate recipient after the main email and books once', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: [
+            { data: { ...DRAFT_INVOICE, customer: SEPARATE_CUSTOMER }, error: null },
+            { data: { invoice_number: '2026-0042' }, error: null },
+          ],
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['tenant-c@example.com', 'TENANT-B@example.com'] })
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.status).toBe('sent')
+      expect(body.data.resend).toBe(false)
+      expect(body.data.separate_deliveries).toEqual([
+        expect.objectContaining({ address: 'tenant-b@example.com', status: 'sent', error_code: null }),
+        expect.objectContaining({ address: 'tenant-c@example.com', status: 'sent', error_code: null }),
+      ])
+      expect(body.data.warnings).toBeUndefined()
+
+      // Main email + one per separate recipient; one number, one verifikat.
+      expect(mockSendEmail).toHaveBeenCalledTimes(3)
+      expect(mockReserveInvoiceDelivery).toHaveBeenCalledTimes(3)
+      expect(mockEnsureInvoiceNumber).toHaveBeenCalledTimes(1)
+      expect(createInvoiceJournalEntry).toHaveBeenCalledTimes(1)
+
+      const [main, first, second] = mockSendTrackedInvoiceEmail.mock.calls.map((call) => call[0] as Record<string, unknown>)
+      expect(main.to).toEqual(['billing@acme.test'])
+      expect(main.cc).toEqual(['fixed-copy@test-ab.example'])
+      expect(main.bcc).toEqual(['fixed-archive@test-ab.example'])
+      expect(main).not.toHaveProperty('archivedDocument')
+      for (const [call, address] of [[first, 'tenant-b@example.com'], [second, 'tenant-c@example.com']] as const) {
+        expect(call.to).toEqual([address])
+        expect(call.cc).toEqual([])
+        expect(call.bcc).toEqual([])
+        expect(call.subject).toBe(main.subject)
+        expect(call.text).toBe(main.text)
+        expect(call.html).toBe(main.html)
+        expect(call.filename).toBe(main.filename)
+        expect(call.pdfBuffer).toBe(main.pdfBuffer)
+        expect(call.archivedDocument).toEqual({ id: 'document-1', sha256_hash: undefined })
+      }
+    })
+
+    it('keeps the invoice sent and reports a failed separate email per recipient', async () => {
+      mockSendEmail
+        .mockResolvedValueOnce({ success: true, messageId: 're_main' })
+        .mockResolvedValueOnce({ success: false, error: 'mailbox_full' })
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: [
+            { data: { ...DRAFT_INVOICE, customer: SEPARATE_CUSTOMER }, error: null },
+            { data: { invoice_number: '2026-0042' }, error: null },
+            { data: [{ id: INVOICE_ID }], error: null },
+          ],
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo()
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.status).toBe('sent')
+      expect(body.data.message_id).toBe('re_main')
+      expect(body.data.separate_deliveries).toEqual([
+        expect.objectContaining({ address: 'tenant-b@example.com', status: 'failed', error_code: 'provider_failed' }),
+      ])
+      expect(body.data.warnings).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: 'SEPARATE_DELIVERY_FAILED' })]),
+      )
+      expect(createInvoiceJournalEntry).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects a separate recipient that is also on the main email before allocation', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: DRAFT_INVOICE, error: null },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['Fixed-Copy@test-ab.example'] })
+
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+      expect(body.error.details.field).toBe('separate_recipients')
+      expect(body.error.details.collisions).toEqual([
+        expect.objectContaining({ field: 'separate_recipients', conflicts_with: 'cc' }),
+      ])
+      expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
+      expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('rejects per-send separate recipients from a non-admin member', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'member' }, error: null },
+          invoices: { data: DRAFT_INVOICE, error: null },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['tenant-c@example.com'] })
+
+      expect(res.status).toBe(403)
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('dry-run lists the recipients of every email', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: { ...DRAFT_INVOICE, customer: SEPARATE_CUSTOMER }, error: null },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['tenant-c@example.com'] }, '?dry_run=true')
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.preview.would_send_separately_to).toEqual([
+        'tenant-b@example.com',
+        'tenant-c@example.com',
+      ])
+      expect(body.data.preview.would_emails).toEqual([
+        { kind: 'main', to: ['billing@acme.test'], cc: ['fixed-copy@test-ab.example'], bcc_count: 1 },
+        { kind: 'separate', to: ['tenant-b@example.com'], cc: [], bcc_count: 0 },
+        { kind: 'separate', to: ['tenant-c@example.com'], cc: [], bcc_count: 0 },
+      ])
+      expect(mockSendEmail).not.toHaveBeenCalled()
+      expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
+    })
+
+    it('retries a failed separate email on a sent invoice without numbering, booking or a status change', async () => {
+      const archivedPdf = Buffer.from('archived-pdf')
+      mockLoadSeparateResendContext.mockResolvedValue({
+        ok: true,
+        pdfBuffer: archivedPdf,
+        filename: 'issued.pdf',
+        archivedDocument: { id: 'document-1', sha256_hash: 'abc' },
+      })
+      const supabase = makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'member' }, error: null },
+        invoices: {
+          data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042', customer: SEPARATE_CUSTOMER },
+          error: null,
+        },
+        company_settings: { data: COMPANY_SETTINGS, error: null },
+      })
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await sendTo({ separate_recipients: ['tenant-b@example.com'] })
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.resend).toBe(true)
+      expect(body.data.status).toBe('sent')
+      expect(body.data.separate_deliveries).toEqual([
+        expect.objectContaining({ address: 'tenant-b@example.com', status: 'sent' }),
+      ])
+      expect(mockLoadSeparateResendContext).toHaveBeenCalledWith({
+        companyId: COMPANY_ID,
+        invoiceId: INVOICE_ID,
+        addresses: ['tenant-b@example.com'],
+      })
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+      const call = mockSendTrackedInvoiceEmail.mock.calls[0][0] as Record<string, unknown>
+      expect(call.to).toEqual(['tenant-b@example.com'])
+      expect(call.cc).toEqual([])
+      expect(call.bcc).toEqual([])
+      expect(call.pdfBuffer).toBe(archivedPdf)
+      expect(call.filename).toBe('issued.pdf')
+      expect(call.archivedDocument).toEqual({ id: 'document-1', sha256_hash: 'abc' })
+      expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
+      expect(createInvoiceJournalEntry).not.toHaveBeenCalled()
+      expect(InvoicePDF).not.toHaveBeenCalled()
+    })
+
+    it('refuses a retry to an address that never was a separate recipient', async () => {
+      mockLoadSeparateResendContext.mockResolvedValue({
+        ok: false,
+        reason: 'not_a_separate_recipient',
+        addresses: ['someone-new@example.com'],
+      })
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042' }, error: null },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['someone-new@example.com'] })
+
+      expect(res.status).toBe(409)
+      const body = await res.json()
+      expect(body.error.code).toBe('INVOICE_SEND_SEPARATE_RESEND_REFUSED')
+      expect(body.error.details).toEqual({
+        reason: 'not_a_separate_recipient',
+        addresses: ['someone-new@example.com'],
+      })
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('opens no other re-send: copies on a sent invoice still return INVOICE_UPDATE_NOT_DRAFT', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: { ...DRAFT_INVOICE, status: 'paid', invoice_number: '2026-0042' }, error: null },
+        }),
+      )
+
+      const paid = await sendTo({ separate_recipients: ['tenant-b@example.com'] })
+      expect(paid.status).toBe(409)
+      expect((await paid.json()).error.code).toBe('INVOICE_UPDATE_NOT_DRAFT')
+
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: { data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042' }, error: null },
+        }),
+      )
+      const withCopy = await sendTo({
+        separate_recipients: ['tenant-b@example.com'],
+        additional_cc: ['copy@example.com'],
+      })
+      expect(withCopy.status).toBe(409)
+      expect((await withCopy.json()).error.code).toBe('INVOICE_UPDATE_NOT_DRAFT')
+      expect(mockLoadSeparateResendContext).not.toHaveBeenCalled()
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
   })
 })

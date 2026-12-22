@@ -59,6 +59,7 @@ const CustomerDetail = z.object({
   phone: z.string().nullable(),
   invoice_email_cc_addresses: z.array(z.string()).nullable(),
   invoice_email_bcc_addresses: z.array(z.string()).nullable(),
+  invoice_email_separate_addresses: z.array(z.string()),
   address_line1: z.string().nullable(),
   address_line2: z.string().nullable(),
   postal_code: z.string().nullable(),
@@ -82,7 +83,7 @@ const OPEN_INVOICE_STATUSES = ['sent', 'partially_paid', 'overdue']
 // Explicit projection. Excludes user_id, company_id (internal scoping),
 // and vat_number_validated_at (internal timestamp not in the public schema).
 const CUSTOMER_DETAIL_COLUMNS =
-  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
+  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
 
 const OPEN_INVOICE_COLUMNS =
   'id, invoice_number, invoice_date, due_date, status, currency, total, remaining_amount'
@@ -414,6 +415,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       'phone',
       'invoice_email_cc_addresses',
       'invoice_email_bcc_addresses',
+      'invoice_email_separate_addresses',
       'address_line1',
       'address_line2',
       'postal_code',

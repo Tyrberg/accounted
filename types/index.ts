@@ -882,6 +882,10 @@ export interface Customer {
   phone: string | null
   invoice_email_cc_addresses: string[] | null
   invoice_email_bcc_addresses: string[] | null
+  // Recipients who each get the invoice as their own email (only that
+  // address in To, no CC/BCC). Optional on the type because projections that
+  // predate the column do not select it.
+  invoice_email_separate_addresses?: string[] | null
 
   // Address
   address_line1: string | null
@@ -1698,6 +1702,7 @@ export interface CreateCustomerInput {
   phone?: string
   invoice_email_cc_addresses?: string[] | null
   invoice_email_bcc_addresses?: string[] | null
+  invoice_email_separate_addresses?: string[]
   address_line1?: string
   address_line2?: string
   postal_code?: string

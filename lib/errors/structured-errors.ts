@@ -1197,6 +1197,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en: 'An invoice email may have at most 20 recipients in total.',
     remediation: { description: 'Remove CC or BCC recipients before sending the invoice.' },
   },
+  INVOICE_SEND_SEPARATE_RESEND_REFUSED: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är redan skickad. Bara ett misslyckat separat utskick kan skickas om, till samma adress.',
+    message_en: 'The invoice has already been sent. Only a failed separate email can be sent again, to the same address.',
+    remediation: {
+      description: 'Pass only separate_recipients whose earlier separate email for this invoice failed. Other re-sends are not supported.',
+    },
+  },
   INVOICE_SEND_COMPANY_SETTINGS_MISSING: {
     httpStatus: 404,
     message_sv: 'Företagsinställningar saknas.',

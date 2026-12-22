@@ -44,7 +44,7 @@ import { renderToBuffer } from '@react-pdf/renderer'
 import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
-import { withApiV1 } from '@/lib/api/v1/with-api-v1'
+import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 import { prepareInvoicePdfRender, buildSwishQrDataUrl, buildPaymentLinkQrDataUrl } from '@/lib/invoices/pdf-render-helpers'
@@ -72,10 +72,21 @@ import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
   MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
   findAdditionalInvoiceRecipientCollisions,
   invoiceEmailRecipientCount,
   resolveInvoiceEmailRecipients,
+  resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
+import {
+  sendSeparateInvoiceEmails,
+  separateDeliveryFailureCount,
+  type SeparateInvoiceDeliveryOutcome,
+} from '@/lib/invoices/separate-invoice-emails'
+import {
+  loadSeparateResendContext,
+  SEPARATE_RESEND_STATUSES,
+} from '@/lib/invoices/separate-invoice-resend'
 import {
   hasRequiredInvoicePaymentAccount,
   invoiceRequiresPaymentAccount,
@@ -95,6 +106,12 @@ const InvoiceSendBody = z.object({
   additional_bcc: z.array(z.string().trim().pipe(z.email().max(254)))
     .max(MAX_INVOICE_EMAIL_COPY_RECIPIENTS)
     .optional(),
+  separate_recipients: z.array(z.string().trim().pipe(z.email().max(254)))
+    .max(MAX_INVOICE_EMAIL_RECIPIENTS)
+    .optional()
+    .describe(
+      'Addresses that each get the invoice as their own email: same PDF, subject and body, only that address in To, no CC or BCC. Added to the customer\'s invoice_email_separate_addresses.',
+    ),
 }).refine(
   (data) => (
     (data.additional_cc?.length ?? 0) + (data.additional_bcc?.length ?? 0)
@@ -103,10 +120,20 @@ const InvoiceSendBody = z.object({
   { path: ['additional_cc'] },
 )
 
+const SeparateDeliverySchema = z.object({
+  address: z.string(),
+  status: z.enum(['sent', 'failed']),
+  delivery_id: z.string().uuid().nullable(),
+  message_id: z.string().nullable(),
+  error_code: z.enum(['reservation_failed', 'snapshot_failed', 'provider_failed']).nullable(),
+})
+
 const InvoiceSendResponse = z.object({
   id: z.string().uuid(),
   invoice_number: z.string(),
-  status: z.literal('sent'),
+  status: z.enum(['sent', 'overdue']).describe(
+    'sent after a first send. A retry of failed separate emails leaves the status unchanged (sent or overdue).',
+  ),
   total: z.number(),
   message_id: z.string().nullable(),
   sent_to: z.string(),
@@ -115,6 +142,12 @@ const InvoiceSendResponse = z.object({
   ),
   cc_addresses: z.array(z.string()),
   journal_entry_id: z.string().uuid().nullable(),
+  separate_deliveries: z.array(SeparateDeliverySchema).describe(
+    'One entry per separate email, in send order. Empty when the invoice has no separate recipients.',
+  ),
+  resend: z.boolean().describe(
+    'true when this call only retried failed separate emails on an already sent invoice (no numbering, booking or status change).',
+  ),
   warnings: z
     .array(z.object({ code: z.string(), message: z.string() }))
     .optional(),
@@ -130,7 +163,7 @@ registerEndpoint({
   useWhen:
     'You want Accounted to deliver the invoice to the customer via email. Peppol e-invoices are sent from the invoice page in the dashboard (per-company access grant requested under Inställningar > Fakturering (Settings > Invoicing); aktiebolag senders, standard invoices only, Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 % only, no ROT/RUT deductions); a v1 or MCP Peppol send action is not yet available. A successful dashboard Peppol send issues the invoice itself, so do not call :mark-sent after it; only if the dashboard reports that the invoice was sent via Peppol but could not be marked as sent does :mark-sent complete the issuance. For invoices delivered through another channel (an external e-invoice provider, postal, own SMTP) use :mark-sent instead.',
   doNotUseFor:
-    'Re-sending an already-sent invoice (returns 409 INVOICE_UPDATE_NOT_DRAFT). Sending a delivery note (no F-series lifecycle). Sending a credit note (use the :credit endpoint to issue the kreditfaktura; subsequent re-send of the credit note via :mark-sent is the supported path).',
+    'Re-sending an already-sent invoice (returns 409 INVOICE_UPDATE_NOT_DRAFT), except retrying a failed separate email (see pitfalls). Sending a delivery note (no F-series lifecycle). Sending a credit note (use the :credit endpoint to issue the kreditfaktura; subsequent re-send of the credit note via :mark-sent is the supported path).',
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'When booking at issue, an open fiscal period must cover invoice_date. Otherwise returns 422 INVOICE_ISSUE_NO_FISCAL_PERIOD before allocating a number, sending email or changing status, including in dry-run. A locked period, or an invoice_date on or before the company lock date, returns 400 PERIOD_LOCKED the same way.',
@@ -142,6 +175,9 @@ registerEndpoint({
     'additional_cc and additional_bcc require the API key user to be an owner or admin of the company.',
     'The deprecated cc response field contains only the first address. Use cc_addresses for the complete CC list.',
     'BCC recipients are retained only in the restricted delivery archive and are omitted from normal and dry-run responses.',
+    'separate_recipients (and the customer\'s invoice_email_separate_addresses) get one email each after the main email, each its own invoice_deliveries row. The invoice is numbered, booked and marked sent once. A separate address that is also To, CC or BCC on the main email returns 400 VALIDATION_ERROR.',
+    'A failed separate email does not fail the send: the invoice is sent, separate_deliveries shows the failure and a SEPARATE_DELIVERY_FAILED warning is added. Retry it with the same endpoint on the sent (or overdue) invoice, passing only separate_recipients=[that address] and a new Idempotency-Key. The retry sends the archived PDF of the issued invoice, books nothing and leaves the status unchanged. Any other call on a sent invoice is refused (409 INVOICE_UPDATE_NOT_DRAFT, or 409 INVOICE_SEND_SEPARATE_RESEND_REFUSED for an address that was never a separate recipient or already got the invoice).',
+    'separate_recipients in the request require the API key user to be an owner or admin, like additional_cc.',
   ],
   example: {
     request: {
@@ -159,6 +195,8 @@ registerEndpoint({
         cc: 'billing@gnubok-user.test',
         cc_addresses: ['billing@gnubok-user.test'],
         journal_entry_id: '7b3a…',
+        separate_deliveries: [],
+        resend: false,
       },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
@@ -235,7 +273,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         // the PDF template derives the masked personnummer (YYYYMMDD-XXXX)
         // from it. It stays out of INVOICE_FULL_COLUMNS (the API projection)
         // and this route never echoes the row.
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -266,7 +304,22 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
 
     // Reject already-sent: same contract as :mark-sent. Re-send is not a
     // supported v1 operation; use the dashboard or a fresh credit-and-reissue.
+    // The one exception is retrying failed separate emails: a body with only
+    // separate_recipients on a sent/overdue invoice goes to that path, which
+    // checks every address against the invoice's earlier separate attempts.
     if (typed.status !== 'draft') {
+      const retry = InvoiceSendBody.safeParse(rawBody)
+      if (
+        retry.success
+        && (SEPARATE_RESEND_STATUSES as readonly string[]).includes(typed.status)
+        && (retry.data.separate_recipients?.length ?? 0) > 0
+        && (retry.data.additional_cc?.length ?? 0) === 0
+        && (retry.data.additional_bcc?.length ?? 0) === 0
+        && typed.document_type !== 'delivery_note'
+        && !typed.credited_invoice_id
+      ) {
+        return retrySeparateDeliveries(ctx, typed, retry.data.separate_recipients!)
+      }
       return v1ErrorResponseFromCode('INVOICE_UPDATE_NOT_DRAFT', ctx.log, {
         requestId: ctx.requestId,
         details: { current_status: typed.status },
@@ -369,6 +422,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const hasAdditionalRecipients =
       (bodyResult.data.additional_cc?.length ?? 0) > 0
       || (bodyResult.data.additional_bcc?.length ?? 0) > 0
+      || (bodyResult.data.separate_recipients?.length ?? 0) > 0
     // Fixed recipients are owner/admin-approved company routing. A fresh role
     // check is required only when this request introduces another recipient.
     if (hasAdditionalRecipients) {
@@ -425,6 +479,23 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         details: { recipient_count: invoiceEmailRecipientCount(recipients) },
       })
     }
+    const separate = resolveSeparateInvoiceRecipients({
+      customerSeparate: customer.invoice_email_separate_addresses,
+      requestSeparate: bodyResult.data.separate_recipients,
+      main: recipients,
+    })
+    if (separate.collisions.length > 0) {
+      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+        requestId: ctx.requestId,
+        details: { field: 'separate_recipients', collisions: separate.collisions },
+      })
+    }
+    if (separate.addresses.length > MAX_INVOICE_EMAIL_RECIPIENTS) {
+      return v1ErrorResponseFromCode('INVOICE_SEND_TOO_MANY_RECIPIENTS', ctx.log, {
+        requestId: ctx.requestId,
+        details: { separate_recipient_count: separate.addresses.length },
+      })
+    }
     const items = (typed.items ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)
     // Credit notes are rejected above, so originalInvoiceNumber is never
     // needed on this code path. Kept undefined to satisfy the InvoicePDF
@@ -477,6 +548,18 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           would_send_to: customer.email,
           would_cc: recipients.cc[0] ?? null,
           would_cc_addresses: recipients.cc,
+          would_send_separately_to: separate.addresses,
+          // Every email the send would deliver, in order. BCC is omitted as
+          // in every response; only its count is shown.
+          would_emails: [
+            { kind: 'main', to: recipients.to, cc: recipients.cc, bcc_count: recipients.bcc.length },
+            ...separate.addresses.map((address) => ({
+              kind: 'separate',
+              to: [address],
+              cc: [] as string[],
+              bcc_count: 0,
+            })),
+          ],
           would_create_journal_entry:
             (!typed.document_type || typed.document_type === 'invoice') &&
             booksInvoicesOnIssue(settings),
@@ -795,6 +878,50 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       }
     }
 
+    // Step 9c2: one email per separate recipient, with the same PDF (the
+    // archived copy the main delivery just stored), subject and body. After
+    // the bookkeeping so a slow or failing separate email can never leave the
+    // invoice unbooked; a failure here is a warning and retryable alone.
+    let separateDeliveries: SeparateInvoiceDeliveryOutcome[] = []
+    if (separate.addresses.length > 0) {
+      separateDeliveries = await sendSeparateInvoiceEmails({
+        supabase: ctx.supabase,
+        emailService,
+        companyId: ctx.companyId!,
+        userId: ctx.userId,
+        invoiceId,
+        addresses: separate.addresses,
+        subject,
+        html,
+        text,
+        replyTo: settings.email ?? undefined,
+        fromName: settings.company_name ?? undefined,
+        from: await resolveInvoiceSender(ctx.supabase, ctx.companyId!, settings.company_name),
+        filename,
+        pdfBuffer,
+        archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
+      })
+      const failed = separateDeliveryFailureCount(separateDeliveries)
+      if (failed > 0) {
+        ctx.log.warn('invoices.send: separate deliveries failed', {
+          invoiceId,
+          companyId: ctx.companyId,
+          failed,
+          total: separateDeliveries.length,
+        })
+        warnings.push({
+          code: 'SEPARATE_DELIVERY_FAILED',
+          message: `${failed} of ${separateDeliveries.length} separate emails failed. The invoice is sent; retry each failed address with separate_recipients on this endpoint.`,
+        })
+      }
+      if (separateDeliveries.some((outcome) => outcome.tracking_warning)) {
+        warnings.push({
+          code: 'DELIVERY_HISTORY_FINALIZE_FAILED',
+          message: 'A separate email left but its delivery snapshot could not be finalized. Reconcile the pending delivery record.',
+        })
+      }
+    }
+
     // Step 9d: emit invoice.sent.
     try {
       await eventBus.emit({
@@ -824,6 +951,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       recipientCounts: {
         to: recipients.to.length,
         cc: recipients.cc.length,
+        separate: separateDeliveries.length,
       },
       journalEntryId,
       hadWarnings: warnings.length > 0,
@@ -840,6 +968,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         cc: recipients.cc[0] ?? null,
         cc_addresses: recipients.cc,
         journal_entry_id: journalEntryId,
+        separate_deliveries: publicSeparateDeliveries(separateDeliveries),
+        resend: false,
         ...(warnings.length > 0 ? { warnings } : {}),
       },
       {
@@ -850,3 +980,156 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
   },
   { requireIdempotencyKey: true },
 )
+
+function publicSeparateDeliveries(outcomes: readonly SeparateInvoiceDeliveryOutcome[]) {
+  return outcomes.map(({ address, status, delivery_id, message_id, error_code }) => ({
+    address,
+    status,
+    delivery_id,
+    message_id,
+    error_code,
+  }))
+}
+
+/**
+ * Retry failed separate emails on an already issued invoice.
+ *
+ * Sends the archived PDF of the issued invoice to each requested address as
+ * its own email. Nothing else happens: no number, no journal entry, no status
+ * change, no invoice.sent event. loadSeparateResendContext refuses any address
+ * that was not a separate recipient of this invoice or already received it,
+ * so this cannot be used as a general re-send. Idempotency comes from the
+ * mandatory Idempotency-Key, as for every call to this endpoint.
+ */
+async function retrySeparateDeliveries(
+  ctx: ApiV1Context,
+  invoice: Invoice & { customer?: Customer },
+  requested: readonly string[],
+) {
+  const addresses = resolveSeparateInvoiceRecipients({ requestSeparate: requested }).addresses
+
+  const { data: company, error: companyErr } = await ctx.supabase
+    .from('company_settings')
+    .select('*')
+    .eq('company_id', ctx.companyId!)
+    .maybeSingle()
+  if (companyErr || !company || !invoice.customer) {
+    return v1ErrorResponseFromCode('INVOICE_SEND_COMPANY_SETTINGS_MISSING', ctx.log, {
+      requestId: ctx.requestId,
+    })
+  }
+  const settings = company as CompanySettings
+
+  const context = await loadSeparateResendContext({
+    companyId: ctx.companyId!,
+    invoiceId: invoice.id,
+    addresses,
+  })
+  if (!context.ok) {
+    if (context.reason === 'archived_pdf_unavailable') {
+      ctx.log.error('invoices.send: separate retry found no verifiable archived PDF', new Error(context.reason), {
+        invoiceId: invoice.id,
+        companyId: ctx.companyId,
+      })
+      return v1ErrorResponseFromCode('INVOICE_SEND_PDF_RENDER_FAILED', ctx.log, {
+        requestId: ctx.requestId,
+        details: { reason: context.reason },
+      })
+    }
+    return v1ErrorResponseFromCode('INVOICE_SEND_SEPARATE_RESEND_REFUSED', ctx.log, {
+      requestId: ctx.requestId,
+      details: { reason: context.reason, addresses: context.addresses ?? [] },
+    })
+  }
+
+  if (ctx.dryRun) {
+    const response = dryRunPreview(
+      {
+        id: invoice.id,
+        invoice_number: invoice.invoice_number,
+        status: invoice.status,
+        resend: true,
+        would_send_separately_to: addresses,
+        would_emails: addresses.map((address) => ({
+          kind: 'separate',
+          to: [address],
+          cc: [] as string[],
+          bcc_count: 0,
+        })),
+        would_create_journal_entry: false,
+      },
+      { requestId: ctx.requestId, log: ctx.log },
+    )
+    response.headers.set('Cache-Control', 'private, no-store')
+    return response
+  }
+
+  const emailService = getEmailService()
+  // The email reads as the issued invoice: same subject and body as the
+  // original send, rendered from the issued row.
+  const emailData = {
+    invoice: { ...(invoice as Invoice), status: 'sent' as const },
+    customer: invoice.customer,
+    company: settings,
+  }
+  const outcomes = await sendSeparateInvoiceEmails({
+    supabase: ctx.supabase,
+    emailService,
+    companyId: ctx.companyId!,
+    userId: ctx.userId,
+    invoiceId: invoice.id,
+    addresses,
+    subject: generateInvoiceEmailSubject(emailData),
+    html: generateInvoiceEmailHtml(emailData),
+    text: generateInvoiceEmailText(emailData),
+    replyTo: settings.email ?? undefined,
+    fromName: settings.company_name ?? undefined,
+    from: await resolveInvoiceSender(ctx.supabase, ctx.companyId!, settings.company_name),
+    filename: context.filename,
+    pdfBuffer: context.pdfBuffer,
+    archivedDocument: context.archivedDocument,
+  })
+
+  const warnings: { code: string; message: string }[] = []
+  const failed = separateDeliveryFailureCount(outcomes)
+  if (failed > 0) {
+    warnings.push({
+      code: 'SEPARATE_DELIVERY_FAILED',
+      message: `${failed} of ${outcomes.length} separate emails failed again. Retry later with a new Idempotency-Key.`,
+    })
+  }
+  if (outcomes.some((outcome) => outcome.tracking_warning)) {
+    warnings.push({
+      code: 'DELIVERY_HISTORY_FINALIZE_FAILED',
+      message: 'A separate email left but its delivery snapshot could not be finalized. Reconcile the pending delivery record.',
+    })
+  }
+
+  ctx.log.info('invoices.send separate retry', {
+    invoiceId: invoice.id,
+    companyId: ctx.companyId,
+    attempted: outcomes.length,
+    failed,
+  })
+
+  return ok(
+    {
+      id: invoice.id,
+      invoice_number: invoice.invoice_number,
+      status: invoice.status,
+      total: invoice.total,
+      message_id: null,
+      sent_to: invoice.customer.email ?? '',
+      cc: null,
+      cc_addresses: [],
+      journal_entry_id: invoice.journal_entry_id ?? null,
+      separate_deliveries: publicSeparateDeliveries(outcomes),
+      resend: true,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    },
+    {
+      requestId: ctx.requestId,
+      headers: { 'Cache-Control': 'private, no-store' },
+    },
+  )
+}

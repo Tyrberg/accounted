@@ -146,8 +146,14 @@ import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import {
   exceedsInvoiceEmailRecipientLimit,
   invoiceEmailRecipientCount,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
   resolveInvoiceEmailRecipients,
+  resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
+import {
+  sendSeparateInvoiceEmails,
+  separateDeliveryFailureCount,
+} from '@/lib/invoices/separate-invoice-emails'
 import { invoiceIssuancePeriodError } from '@/lib/invoices/issuance-period'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
@@ -2917,6 +2923,41 @@ async function commitSendInvoice(
     }
   }
 
+  // Separate recipients: the customer's configured list plus any staged with
+  // the operation. A staged address is a new disclosure, so it needs the same
+  // owner/admin role as per-send CC/BCC on the HTTP routes.
+  const requestedSeparate = Array.isArray(params.separate_recipients)
+    ? (params.separate_recipients as unknown[]).filter((value): value is string => typeof value === 'string')
+    : []
+  if (requestedSeparate.length > 0) {
+    const { data: membership, error: membershipError } = await supabase
+      .from('company_members')
+      .select('role')
+      .eq('company_id', companyId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (membershipError || !membership || !['owner', 'admin'].includes(membership.role)) {
+      return { error: 'Bara ägare eller administratör kan lägga till separata mottagare.', status: 403 }
+    }
+  }
+  const separate = resolveSeparateInvoiceRecipients({
+    customerSeparate: customer.invoice_email_separate_addresses,
+    requestSeparate: requestedSeparate,
+    main: recipients,
+  })
+  if (separate.collisions.length > 0) {
+    return {
+      error: `Separata mottagare får inte också stå som mottagare eller kopia: ${separate.collisions.map((collision) => collision.address).join(', ')}`,
+      status: 400,
+    }
+  }
+  if (separate.addresses.length > MAX_INVOICE_EMAIL_RECIPIENTS) {
+    return {
+      error: getErrorEntry('INVOICE_SEND_TOO_MANY_RECIPIENTS')?.message_sv ?? 'För många separata mottagare.',
+      status: 400,
+    }
+  }
+
   const items = (invoice.items as InvoiceItem[]).sort(
     (a: InvoiceItem, b: InvoiceItem) => a.sort_order - b.sort_order
   )
@@ -3101,14 +3142,51 @@ async function commitSendInvoice(
     } catch { /* non-blocking */ }
   }
 
+  // One email per separate recipient with the same archived PDF, after the
+  // invoice is sent and booked once. A failure is reported, never fatal.
+  const separateDeliveries = separate.addresses.length > 0
+    ? await sendSeparateInvoiceEmails({
+        supabase,
+        emailService,
+        companyId,
+        userId,
+        invoiceId,
+        addresses: separate.addresses,
+        subject,
+        html,
+        text,
+        replyTo: company.email || undefined,
+        fromName: company.company_name,
+        from: await resolveInvoiceSender(supabase, companyId, company.company_name),
+        filename,
+        pdfBuffer,
+        archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
+      })
+    : []
+  const separateFailed = separateDeliveryFailureCount(separateDeliveries)
+
   await eventBus.emit({ type: 'invoice.sent', payload: { invoice: invoice as Invoice, userId, companyId } })
 
   return {
     data: {
       message: `Invoice ${invoice.invoice_number} sent to ${customer.email}`,
+      ...(separateDeliveries.length > 0
+        ? {
+            separate_deliveries: separateDeliveries.map(({ address, status, delivery_id, error_code }) => ({
+              address,
+              status,
+              delivery_id,
+              error_code,
+            })),
+          }
+        : {}),
       ...(result.trackingWarning
         ? { warning: 'Delivery history requires reconciliation.' }
-        : {}),
+        : separateFailed > 0
+          ? {
+              warning: `${separateFailed} of ${separateDeliveries.length} separate emails failed. The invoice is sent; retry each failed address with POST /api/v1/companies/{companyId}/invoices/{id}/send and separate_recipients.`,
+            }
+          : {}),
     },
   }
 }

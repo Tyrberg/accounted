@@ -167,6 +167,9 @@ export const PATCH = withRouteContext(
     if (body.invoice_email_bcc_addresses !== undefined) {
       updateData.invoice_email_bcc_addresses = body.invoice_email_bcc_addresses
     }
+    if (body.invoice_email_separate_addresses !== undefined) {
+      updateData.invoice_email_separate_addresses = body.invoice_email_separate_addresses
+    }
     if (body.address_line1 !== undefined) updateData.address_line1 = body.address_line1
     if (body.address_line2 !== undefined) updateData.address_line2 = body.address_line2
     if (body.postal_code !== undefined) updateData.postal_code = body.postal_code

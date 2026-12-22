@@ -83,6 +83,7 @@ export const POST = withRouteContext(
         phone: body.phone,
         invoice_email_cc_addresses: body.invoice_email_cc_addresses ?? null,
         invoice_email_bcc_addresses: body.invoice_email_bcc_addresses ?? null,
+        invoice_email_separate_addresses: body.invoice_email_separate_addresses ?? [],
         address_line1: body.address_line1,
         address_line2: body.address_line2,
         postal_code: body.postal_code,

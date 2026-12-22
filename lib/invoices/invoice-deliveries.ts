@@ -33,11 +33,24 @@ export interface TrackedInvoiceEmailInput {
   text: string
   filename: string
   pdfBuffer: Buffer
+  /**
+   * The archived copy of exactly these PDF bytes, when an earlier delivery of
+   * the same send already stored it. The delivery then references that
+   * document instead of archiving a duplicate, and a failed send never
+   * deletes it (other deliveries point at it).
+   */
+  archivedDocument?: ArchivedInvoicePdf
+}
+
+export interface ArchivedInvoicePdf {
+  id: string
+  sha256_hash: string
 }
 
 export interface TrackedInvoiceEmailResult extends SendEmailResult {
   deliveryId: string
   documentId: string
+  documentSha256: string
   trackingWarning?: 'finalize_failed' | 'failure_record_failed' | 'failure_cleanup_failed'
 }
 
@@ -93,16 +106,17 @@ export async function sendTrackedInvoiceEmail(
     text,
     filename,
     pdfBuffer,
+    archivedDocument,
   } = input
 
-  const pdfArrayBuffer = new Uint8Array(pdfBuffer).buffer as ArrayBuffer
-  const document = await uploadDocument(
+  const ownsDocument = !archivedDocument
+  const document: ArchivedInvoicePdf = archivedDocument ?? await uploadDocument(
     supabase,
     userId,
     companyId,
     {
       name: filename,
-      buffer: pdfArrayBuffer,
+      buffer: new Uint8Array(pdfBuffer).buffer as ArrayBuffer,
       type: PDF_CONTENT_TYPE,
     },
     { upload_source: 'system' },
@@ -136,7 +150,7 @@ export async function sendTrackedInvoiceEmail(
 
   if (deliveryError || capturedDeliveryId !== deliveryId) {
     try {
-      await deleteDocument(supabase, companyId, document.id)
+      if (ownsDocument) await deleteDocument(supabase, companyId, document.id)
     } catch {
       // Best-effort cleanup only. The send must remain blocked even if the
       // unlinked archive cannot be removed after a snapshot insert failure.
@@ -191,7 +205,7 @@ export async function sendTrackedInvoiceEmail(
 
     const failureRecorded = !failureRecordError && failedDeliveryId === deliveryId
     let cleanupFailed = false
-    if (failureRecorded) {
+    if (failureRecorded && ownsDocument) {
       try {
         const cleanup = await deleteDocument(supabase, companyId, document.id)
         cleanupFailed = !cleanup.ok
@@ -204,6 +218,7 @@ export async function sendTrackedInvoiceEmail(
       ...result,
       deliveryId,
       documentId: document.id,
+      documentSha256: document.sha256_hash,
       ...(!failureRecorded
         ? { trackingWarning: 'failure_record_failed' as const }
         : cleanupFailed
@@ -236,6 +251,7 @@ export async function sendTrackedInvoiceEmail(
     ...result,
     deliveryId,
     documentId: document.id,
+    documentSha256: document.sha256_hash,
     ...(!finalized ? { trackingWarning: 'finalize_failed' as const } : {}),
   }
 }
