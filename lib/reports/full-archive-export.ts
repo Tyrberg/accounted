@@ -1173,6 +1173,8 @@ export const ARCHIVE_COVERED_ELSEWHERE_TABLES: Record<string, string> = {
  * a portable räkenskapsinformation backup.
  */
 export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
+  // Send-time plan of separate invoice recipients, used only to bound a retry of a failed separate email.
+  invoice_separate_recipients: 'send-time recipient plan; who actually received the invoice is archived in invoice_deliveries',
   // Operator-side Peppol access grant and sending cap: platform configuration, not the company's räkenskapsinformation.
   peppol_access: 'platform access grant (status, sending cap); no bookkeeping content',
   agent_conversations: 'AI assistant state, not räkenskapsinformation',

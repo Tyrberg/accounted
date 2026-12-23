@@ -8,6 +8,12 @@ vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserve(...args),
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTracked(...args),
 }))
+const mockRecordPlan = vi.fn()
+const mockFindDelivered = vi.fn()
+vi.mock('@/lib/invoices/separate-recipient-state', () => ({
+  recordSeparateRecipientPlan: (...args: unknown[]) => mockRecordPlan(...args),
+  findDeliveredSeparateEmail: (...args: unknown[]) => mockFindDelivered(...args),
+}))
 
 import { sendSeparateInvoiceEmails, separateDeliveryFailureCount } from '../separate-invoice-emails'
 
@@ -36,6 +42,8 @@ function input(addresses: string[]) {
 describe('sendSeparateInvoiceEmails', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRecordPlan.mockResolvedValue(undefined)
+    mockFindDelivered.mockResolvedValue(null)
     let n = 0
     mockReserve.mockImplementation(async () => `delivery-${++n}`)
     mockSendTracked.mockImplementation(async (args: { deliveryId: string }) => ({
@@ -48,7 +56,18 @@ describe('sendSeparateInvoiceEmails', () => {
   })
 
   it('sends one email per address with only that address and the same content', async () => {
-    const outcomes = await sendSeparateInvoiceEmails(input(['a@example.com', 'b@example.com']))
+    const { outcomes, planRecorded } = await sendSeparateInvoiceEmails(input(['a@example.com', 'b@example.com']))
+
+    expect(planRecorded).toBe(true)
+    expect(mockRecordPlan).toHaveBeenCalledTimes(1)
+    expect(mockRecordPlan).toHaveBeenCalledWith({
+      companyId: 'company-1',
+      invoiceId: 'invoice-1',
+      userId: 'user-1',
+      addresses: ['a@example.com', 'b@example.com'],
+    })
+    // The plan is stored before the first reservation.
+    expect(mockRecordPlan.mock.invocationCallOrder[0]).toBeLessThan(mockReserve.mock.invocationCallOrder[0])
 
     expect(mockReserve).toHaveBeenCalledTimes(2)
     expect(mockSendTracked).toHaveBeenCalledTimes(2)
@@ -91,7 +110,7 @@ describe('sendSeparateInvoiceEmails', () => {
         trackingWarning: 'finalize_failed',
       })
 
-    const outcomes = await sendSeparateInvoiceEmails(
+    const { outcomes } = await sendSeparateInvoiceEmails(
       input(['a@example.com', 'b@example.com', 'c@example.com', 'd@example.com']),
     )
 
@@ -112,7 +131,79 @@ describe('sendSeparateInvoiceEmails', () => {
   })
 
   it('sends nothing for an empty list', async () => {
-    expect(await sendSeparateInvoiceEmails(input([]))).toEqual([])
+    expect(await sendSeparateInvoiceEmails(input([]))).toEqual({ outcomes: [], planRecorded: true })
     expect(mockReserve).not.toHaveBeenCalled()
+    expect(mockRecordPlan).not.toHaveBeenCalled()
+  })
+
+  it('re-checks under the reservation and skips an address that may already have the invoice', async () => {
+    mockFindDelivered.mockImplementation(async (args: { address: string }) => (
+      args.address === 'a@example.com' ? 'pending' : null
+    ))
+
+    const { outcomes } = await sendSeparateInvoiceEmails(input(['a@example.com', 'b@example.com']))
+
+    expect(mockFindDelivered).toHaveBeenCalledWith({
+      companyId: 'company-1',
+      invoiceId: 'invoice-1',
+      address: 'a@example.com',
+      excludeDeliveryId: 'delivery-1',
+    })
+    // The check runs after the reservation (the send lock), before any send.
+    expect(mockReserve.mock.invocationCallOrder[0]).toBeLessThan(mockFindDelivered.mock.invocationCallOrder[0])
+    expect(mockSendTracked).toHaveBeenCalledTimes(1)
+    expect(mockSendTracked.mock.calls[0][0]).toEqual(expect.objectContaining({ to: ['b@example.com'] }))
+    expect(outcomes[0]).toEqual({
+      address: 'a@example.com',
+      status: 'skipped',
+      delivery_id: null,
+      message_id: null,
+      error_code: 'already_delivered',
+    })
+    expect(outcomes[1]).toEqual(expect.objectContaining({ address: 'b@example.com', status: 'sent' }))
+    expect(separateDeliveryFailureCount(outcomes)).toBe(0)
+  })
+
+  it('fails closed when the delivery history cannot be read', async () => {
+    mockFindDelivered.mockRejectedValue(new Error('db down'))
+
+    const { outcomes } = await sendSeparateInvoiceEmails(input(['a@example.com']))
+
+    expect(mockSendTracked).not.toHaveBeenCalled()
+    expect(outcomes).toEqual([
+      { address: 'a@example.com', status: 'failed', delivery_id: null, message_id: null, error_code: 'history_unavailable' },
+    ])
+  })
+
+  it('still sends when the plan cannot be stored, and says so', async () => {
+    mockRecordPlan.mockRejectedValue(new Error('rpc failed'))
+
+    const { outcomes, planRecorded } = await sendSeparateInvoiceEmails(input(['a@example.com']))
+
+    expect(planRecorded).toBe(false)
+    expect(outcomes).toEqual([expect.objectContaining({ address: 'a@example.com', status: 'sent' })])
+  })
+
+  it('two racing retries for one address send it once', async () => {
+    // Both callers passed their own eligibility check. The first captures
+    // and sends; by the time the second holds the reservation, the history
+    // shows the first one's row, so the second is skipped.
+    const history: string[] = []
+    mockFindDelivered.mockImplementation(async (args: { address: string }) => (
+      history.includes(args.address) ? 'sent' : null
+    ))
+    mockSendTracked.mockImplementation(async (args: { deliveryId: string; to: string[] }) => {
+      history.push(args.to[0])
+      return { success: true, messageId: 'm', deliveryId: args.deliveryId, documentId: 'document-1', documentSha256: 'sha' }
+    })
+
+    const [first, second] = [
+      await sendSeparateInvoiceEmails(input(['b@example.com'])),
+      await sendSeparateInvoiceEmails(input(['b@example.com'])),
+    ]
+
+    expect(mockSendTracked).toHaveBeenCalledTimes(1)
+    expect(first.outcomes[0].status).toBe('sent')
+    expect(second.outcomes[0]).toEqual(expect.objectContaining({ status: 'skipped', error_code: 'already_delivered' }))
   })
 })

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
-import { getPool } from '@/tests/pg/setup'
+import { getPool, withUserContext } from '@/tests/pg/setup'
 import { seedCompany } from '@/tests/pg/fixtures'
 
 /**
@@ -119,9 +119,11 @@ describe('invoice separate deliveries (pg)', () => {
       expect(rows.rows).toHaveLength(3)
       expect(byId.get(main)).toMatchObject({ status: 'sent', to_addresses: ['tenant-a@example.com'], cc_addresses: ['copy@example.com'] })
       expect(byId.get(b)).toMatchObject({ status: 'sent', to_addresses: ['tenant-b@example.com'], cc_addresses: [], bcc_addresses: [] })
-      // A failed separate email keeps pointing at the shared PDF (other rows need it).
-      expect(byId.get(c)).toMatchObject({ status: 'failed', to_addresses: ['tenant-c@example.com'], document_attachment_id: ids.documentId })
-      expect(new Set(rows.rows.map((row) => row.document_attachment_id))).toEqual(new Set([ids.documentId]))
+      // finalize_invoice_delivery detaches the PDF from a failed row; the
+      // address stays, which is what a retry is checked against.
+      expect(byId.get(c)).toMatchObject({ status: 'failed', to_addresses: ['tenant-c@example.com'], document_attachment_id: null })
+      expect(new Set(rows.rows.filter((row) => row.status === 'sent').map((row) => row.document_attachment_id)))
+        .toEqual(new Set([ids.documentId]))
 
       // Retry of the failed one on the already sent invoice: a new row, the
       // earlier rows untouched, the invoice still sent.
@@ -140,6 +142,54 @@ describe('invoice separate deliveries (pg)', () => {
       ])
       const invoice = await client.query(`SELECT status FROM public.invoices WHERE id = $1`, [ids.invoiceId])
       expect(invoice.rows[0].status).toBe('sent')
+    })
+  })
+
+  it('records the separate recipient plan once per invoice and address, through the service RPC only', async () => {
+    const ids = await seedSentInvoice()
+
+    await withServiceRole(ids.userId, async (client) => {
+      const first = await client.query<{ n: number }>(
+        `SELECT public.record_invoice_separate_recipients($1, $2, $3, $4::text[]) AS n`,
+        [ids.companyId, ids.invoiceId, ids.userId, ['tenant-b@example.com', ' Tenant-C@example.com ']],
+      )
+      expect(first.rows[0].n).toBe(2)
+      // A retry of the same send (or a resend) records nothing new.
+      const again = await client.query<{ n: number }>(
+        `SELECT public.record_invoice_separate_recipients($1, $2, $3, $4::text[]) AS n`,
+        [ids.companyId, ids.invoiceId, ids.userId, ['TENANT-B@example.com']],
+      )
+      expect(again.rows[0].n).toBe(1)
+      const rows = await client.query(
+        `SELECT address FROM public.invoice_separate_recipients
+          WHERE company_id = $1 AND invoice_id = $2 ORDER BY lower(address)`,
+        [ids.companyId, ids.invoiceId],
+      )
+      expect(rows.rows.map((row) => row.address)).toEqual(['tenant-b@example.com', 'Tenant-C@example.com'])
+
+      // Another company's invoice id is refused even through the service role.
+      const other = await seedCompany()
+      await client.query('SAVEPOINT cross_tenant')
+      await expect(client.query(
+        `SELECT public.record_invoice_separate_recipients($1, $2, $3, $4::text[])`,
+        [other.companyId, ids.invoiceId, ids.userId, ['x@example.com']],
+      )).rejects.toThrow()
+      await client.query('ROLLBACK TO SAVEPOINT cross_tenant')
+    })
+
+    // A signed-in member can read the plan but never write it.
+    await withUserContext(ids.userId, async (client) => {
+      await client.query('SAVEPOINT member_write')
+      await expect(client.query(
+        `SELECT public.record_invoice_separate_recipients($1, $2, $3, $4::text[])`,
+        [ids.companyId, ids.invoiceId, ids.userId, ['x@example.com']],
+      )).rejects.toThrow()
+      await client.query('ROLLBACK TO SAVEPOINT member_write')
+      await expect(client.query(
+        `INSERT INTO public.invoice_separate_recipients (company_id, user_id, invoice_id, address)
+         VALUES ($1, $2, $3, 'x@example.com')`,
+        [ids.companyId, ids.userId, ids.invoiceId],
+      )).rejects.toThrow()
     })
   })
 

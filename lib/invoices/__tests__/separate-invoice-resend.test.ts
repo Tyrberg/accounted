@@ -60,6 +60,10 @@ describe('loadSeparateResendContext', () => {
       ],
       error: null,
     }
+    tables.invoice_separate_recipients = {
+      data: [{ address: 'tenant-b@example.com' }, { address: 'tenant-c@example.com' }, { address: 'Tenant-D@example.com' }],
+      error: null,
+    }
     tables.document_attachments = {
       data: { id: 'document-1', storage_path: 'company-1/doc.pdf', sha256_hash: sha },
       error: null,
@@ -116,6 +120,50 @@ describe('loadSeparateResendContext', () => {
       invoiceId: 'invoice-1',
       addresses: ['customer@example.com'],
     })).toEqual({ ok: false, reason: 'already_delivered', addresses: ['customer@example.com'] })
+  })
+
+  it('accepts a planned recipient whose email failed before its delivery row knew the address', async () => {
+    // reservation_failed / snapshot_failed / a timeout mid-list: no delivery
+    // row carries tenant-d, but the send recorded it in the plan.
+    const context = await loadSeparateResendContext({
+      companyId: 'company-1',
+      invoiceId: 'invoice-1',
+      addresses: ['tenant-d@example.com'],
+    })
+
+    expect(context).toEqual(expect.objectContaining({ ok: true, filename: 'faktura.pdf' }))
+    expect(filters).toEqual(expect.arrayContaining([
+      ['invoice_separate_recipients', 'company_id', 'company-1'],
+      ['invoice_separate_recipients', 'invoice_id', 'invoice-1'],
+    ]))
+  })
+
+  it('refuses a recipient whose earlier attempt is pending (may have left after finalize_failed)', async () => {
+    tables.invoice_deliveries = {
+      data: [
+        delivery({ to_addresses: ['customer@example.com'], attachment_sha256: sha }),
+        delivery({ status: 'failed', to_addresses: ['tenant-b@example.com'], attachment_sha256: sha }),
+        delivery({ status: 'pending', to_addresses: ['tenant-b@example.com'], sent_at: null, attachment_sha256: sha }),
+      ],
+      error: null,
+    }
+
+    expect(await loadSeparateResendContext({
+      companyId: 'company-1',
+      invoiceId: 'invoice-1',
+      addresses: ['tenant-b@example.com'],
+    })).toEqual({ ok: false, reason: 'delivery_unconfirmed', addresses: ['tenant-b@example.com'] })
+    expect(mockDownload).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when the plan cannot be read', async () => {
+    tables.invoice_separate_recipients = { data: null, error: { message: 'down' } }
+
+    expect(await loadSeparateResendContext({
+      companyId: 'company-1',
+      invoiceId: 'invoice-1',
+      addresses: ['tenant-b@example.com'],
+    })).toEqual({ ok: false, reason: 'archived_pdf_unavailable' })
   })
 
   it('refuses when the archived bytes no longer match the recorded hash', async () => {

@@ -235,3 +235,53 @@ export function resolveSeparateInvoiceRecipients(input: {
 
   return { addresses, collisions }
 }
+
+export interface CustomerRecipientFields {
+  email?: string | null
+  invoice_email_cc_addresses?: readonly string[] | null
+  invoice_email_bcc_addresses?: readonly string[] | null
+  invoice_email_separate_addresses?: readonly string[] | null
+}
+
+export interface CustomerSeparateAddressCollision {
+  address: string
+  conflicts_with: 'email' | 'invoice_email_cc_addresses' | 'invoice_email_bcc_addresses'
+}
+
+/** Whether an update body touches any field the separate-address rule reads. */
+export function touchesCustomerRecipientFields(body: CustomerRecipientFields): boolean {
+  return body.email !== undefined
+    || body.invoice_email_cc_addresses !== undefined
+    || body.invoice_email_bcc_addresses !== undefined
+    || body.invoice_email_separate_addresses !== undefined
+}
+
+/**
+ * Separate recipients that would also be the customer's invoice email, a CC
+ * or a BCC once `update` is applied over `stored`. The schema can only see
+ * the fields in the body; without this, a PATCH of `email` alone could make
+ * a stored separate address collide and every later send to the customer
+ * would fail with VALIDATION_ERROR.
+ */
+export function customerSeparateAddressCollisionsAfterUpdate(
+  stored: CustomerRecipientFields,
+  update: CustomerRecipientFields,
+): CustomerSeparateAddressCollision[] {
+  const pick = <K extends keyof CustomerRecipientFields>(field: K) =>
+    update[field] !== undefined ? update[field] : stored[field]
+  const occupied = new Map<string, CustomerSeparateAddressCollision['conflicts_with']>()
+  const add = (address: string | null | undefined, field: CustomerSeparateAddressCollision['conflicts_with']) => {
+    const key = address ? normalizedKey(address) : ''
+    if (key && !occupied.has(key)) occupied.set(key, field)
+  }
+  add(pick('email'), 'email')
+  for (const address of pick('invoice_email_cc_addresses') ?? []) add(address, 'invoice_email_cc_addresses')
+  for (const address of pick('invoice_email_bcc_addresses') ?? []) add(address, 'invoice_email_bcc_addresses')
+
+  const collisions: CustomerSeparateAddressCollision[] = []
+  for (const address of pick('invoice_email_separate_addresses') ?? []) {
+    const conflict = occupied.get(normalizedKey(address))
+    if (conflict) collisions.push({ address, conflicts_with: conflict })
+  }
+  return collisions
+}

@@ -100,6 +100,13 @@ const mockSendTrackedInvoiceEmail = vi.fn(async (input: {
   documentId: 'document-1',
 }))
 const mockReserveInvoiceDelivery = vi.fn().mockResolvedValue('delivery-1')
+const mockRecordSeparatePlan = vi.fn(async () => undefined)
+const mockFindDeliveredSeparate = vi.fn(async () => null as string | null)
+vi.mock('@/lib/invoices/separate-recipient-state', () => ({
+  recordSeparateRecipientPlan: (...args: unknown[]) => mockRecordSeparatePlan(...(args as [])),
+  findDeliveredSeparateEmail: (...args: unknown[]) => mockFindDeliveredSeparate(...(args as [])),
+}))
+
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),
@@ -1148,7 +1155,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send honours defer_invo
         archivedDocument: { id: 'document-1', sha256_hash: 'abc' },
       })
       const supabase = makeFlexibleSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'member' }, error: null },
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
         invoices: {
           data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042', customer: SEPARATE_CUSTOMER },
           error: null,
@@ -1182,6 +1189,79 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send honours defer_invo
       expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
       expect(createInvoiceJournalEntry).not.toHaveBeenCalled()
       expect(InvoicePDF).not.toHaveBeenCalled()
+    })
+
+    it('refuses a retry from a non-admin member before reading any delivery history', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'member' }, error: null },
+          invoices: { data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042' }, error: null },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['tenant-b@example.com'] })
+
+      expect(res.status).toBe(403)
+      expect(mockLoadSeparateResendContext).not.toHaveBeenCalled()
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('reports a recipient the send lock check found already delivered as skipped, not sent again', async () => {
+      mockLoadSeparateResendContext.mockResolvedValue({
+        ok: true,
+        pdfBuffer: Buffer.from('archived-pdf'),
+        filename: 'issued.pdf',
+        archivedDocument: { id: 'document-1', sha256_hash: 'abc' },
+      })
+      mockFindDeliveredSeparate.mockResolvedValueOnce('pending')
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: {
+            data: { ...DRAFT_INVOICE, status: 'sent', invoice_number: '2026-0042', customer: SEPARATE_CUSTOMER },
+            error: null,
+          },
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo({ separate_recipients: ['tenant-b@example.com'] })
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.separate_deliveries).toEqual([
+        expect.objectContaining({ address: 'tenant-b@example.com', status: 'skipped', error_code: 'already_delivered' }),
+      ])
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('does not send the separate emails when this request lost the status flip', async () => {
+      mockServiceClient.mockReturnValue(
+        makeFlexibleSupabase({
+          company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+          invoices: [
+            { data: { ...DRAFT_INVOICE, customer: SEPARATE_CUSTOMER }, error: null },
+            { data: { invoice_number: '2026-0042' }, error: null },
+            // The guarded flip matched no draft row: another send won.
+            { data: [], error: null },
+          ],
+          company_settings: { data: COMPANY_SETTINGS, error: null },
+        }),
+      )
+
+      const res = await sendTo()
+
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.data.separate_deliveries).toEqual([])
+      expect(body.data.warnings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'STATUS_UPDATE_FAILED' }),
+        expect.objectContaining({ code: 'SEPARATE_DELIVERY_SKIPPED' }),
+      ]))
+      // Only the main email left.
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+      expect(mockRecordSeparatePlan).not.toHaveBeenCalled()
     })
 
     it('refuses a retry to an address that never was a separate recipient', async () => {

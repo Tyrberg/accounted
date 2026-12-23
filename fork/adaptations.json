@@ -856,6 +856,7 @@
       "why": "A customer with several payers (co-tenants) needs each payer addressed directly instead of as a visible copy on one email; when payers see each other on the same email, nobody feels responsible. Upstream has no way to send one invoice as several separate emails. Built generally for an upstream PR and carried on main until upstream decides.",
       "paths": [
         "app/api/customers/[id]/route.ts",
+        "app/api/customers/__tests__/separate-addresses.test.ts",
         "app/api/customers/route.ts",
         "app/api/invoices/[id]/send/__tests__/route.test.ts",
         "app/api/invoices/[id]/send/route.ts",
@@ -877,14 +878,18 @@
         "lib/invoices/__tests__/invoice-separate-deliveries.pg.test.ts",
         "lib/invoices/__tests__/separate-invoice-emails.test.ts",
         "lib/invoices/__tests__/separate-invoice-resend.test.ts",
+        "lib/invoices/__tests__/separate-recipient-state.test.ts",
         "lib/invoices/email-recipients.ts",
         "lib/invoices/invoice-deliveries.ts",
         "lib/invoices/separate-invoice-emails.ts",
         "lib/invoices/separate-invoice-resend.ts",
+        "lib/invoices/separate-recipient-state.ts",
         "lib/pending-operations/commit.ts",
+        "lib/reports/full-archive-export.ts",
         "messages/en.json",
         "messages/sv.json",
         "supabase/migrations/20261222120000_customer_invoice_email_separate_addresses.sql",
+        "supabase/migrations/20261223090000_invoice_separate_recipients.sql",
         "types/index.ts"
       ],
       "tracked": true,
@@ -910,6 +915,12 @@
           "path": "supabase/migrations/20261222120000_customer_invoice_email_separate_addresses.sql",
           "pattern": "invoice_email_separate_addresses",
           "reason": "The customer column for separate recipients is no longer created."
+        },
+        {
+          "kind": "local-contains",
+          "path": "supabase/migrations/20261223090000_invoice_separate_recipients.sql",
+          "pattern": "record_invoice_separate_recipients",
+          "reason": "The per-invoice plan of separate recipients is gone, so a failed separate email that never got a delivery row can no longer be retried."
         }
       ]
     }

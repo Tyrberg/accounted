@@ -79,6 +79,7 @@ import {
   resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
 import {
+  SEPARATE_DELIVERY_ERROR_CODES,
   sendSeparateInvoiceEmails,
   separateDeliveryFailureCount,
   type SeparateInvoiceDeliveryOutcome,
@@ -122,10 +123,12 @@ const InvoiceSendBody = z.object({
 
 const SeparateDeliverySchema = z.object({
   address: z.string(),
-  status: z.enum(['sent', 'failed']),
+  status: z.enum(['sent', 'failed', 'skipped']).describe(
+    'skipped: an earlier separate email to this address was already sent or handed to the provider, so it was not sent again (error_code already_delivered).',
+  ),
   delivery_id: z.string().uuid().nullable(),
   message_id: z.string().nullable(),
-  error_code: z.enum(['reservation_failed', 'snapshot_failed', 'provider_failed']).nullable(),
+  error_code: z.enum(SEPARATE_DELIVERY_ERROR_CODES).nullable(),
 })
 
 const InvoiceSendResponse = z.object({
@@ -176,7 +179,7 @@ registerEndpoint({
     'The deprecated cc response field contains only the first address. Use cc_addresses for the complete CC list.',
     'BCC recipients are retained only in the restricted delivery archive and are omitted from normal and dry-run responses.',
     'separate_recipients (and the customer\'s invoice_email_separate_addresses) get one email each after the main email, each its own invoice_deliveries row. The invoice is numbered, booked and marked sent once. A separate address that is also To, CC or BCC on the main email returns 400 VALIDATION_ERROR.',
-    'A failed separate email does not fail the send: the invoice is sent, separate_deliveries shows the failure and a SEPARATE_DELIVERY_FAILED warning is added. Retry it with the same endpoint on the sent (or overdue) invoice, passing only separate_recipients=[that address] and a new Idempotency-Key. The retry sends the archived PDF of the issued invoice, books nothing and leaves the status unchanged. Any other call on a sent invoice is refused (409 INVOICE_UPDATE_NOT_DRAFT, or 409 INVOICE_SEND_SEPARATE_RESEND_REFUSED for an address that was never a separate recipient or already got the invoice).',
+    'A failed separate email does not fail the send: the invoice is sent, separate_deliveries shows the failure and a SEPARATE_DELIVERY_FAILED warning is added. Retry it with the same endpoint on the sent (or overdue) invoice, passing only separate_recipients=[that address] and a new Idempotency-Key. The retry sends the archived PDF of the issued invoice, books nothing and leaves the status unchanged. Any other call on a sent invoice is refused (409 INVOICE_UPDATE_NOT_DRAFT, or 409 INVOICE_SEND_SEPARATE_RESEND_REFUSED for an address that was never a separate recipient, already got the invoice, or has an unconfirmed attempt (delivery_unconfirmed: reconcile the pending delivery instead of retrying)). A retry never mails an address twice, also when two retries race.',
     'separate_recipients in the request require the API key user to be an owner or admin, like additional_cc.',
   ],
   example: {
@@ -882,9 +885,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     // archived copy the main delivery just stored), subject and body. After
     // the bookkeeping so a slow or failing separate email can never leave the
     // invoice unbooked; a failure here is a warning and retryable alone.
+    // Gated on the flip like the dashboard route: a request that lost the
+    // race to another send of the same draft must not mail the separate
+    // recipients a second time; the winner sends them.
     let separateDeliveries: SeparateInvoiceDeliveryOutcome[] = []
-    if (separate.addresses.length > 0) {
-      separateDeliveries = await sendSeparateInvoiceEmails({
+    if (statusFlipped && separate.addresses.length > 0) {
+      const separateResult = await sendSeparateInvoiceEmails({
         supabase: ctx.supabase,
         emailService,
         companyId: ctx.companyId!,
@@ -901,6 +907,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         pdfBuffer,
         archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
       })
+      separateDeliveries = separateResult.outcomes
+      if (!separateResult.planRecorded) {
+        warnings.push({
+          code: 'SEPARATE_PLAN_NOT_RECORDED',
+          message: 'The list of separate recipients could not be stored. A separate email that failed before its delivery record was created cannot be retried.',
+        })
+      }
       const failed = separateDeliveryFailureCount(separateDeliveries)
       if (failed > 0) {
         ctx.log.warn('invoices.send: separate deliveries failed', {
@@ -920,6 +933,11 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           message: 'A separate email left but its delivery snapshot could not be finalized. Reconcile the pending delivery record.',
         })
       }
+    } else if (separate.addresses.length > 0) {
+      warnings.push({
+        code: 'SEPARATE_DELIVERY_SKIPPED',
+        message: 'The separate emails were not sent because the invoice could not be marked as sent (see STATUS_UPDATE_FAILED).',
+      })
     }
 
     // Step 9d: emit invoice.sent.
@@ -999,13 +1017,37 @@ function publicSeparateDeliveries(outcomes: readonly SeparateInvoiceDeliveryOutc
  * change, no invoice.sent event. loadSeparateResendContext refuses any address
  * that was not a separate recipient of this invoice or already received it,
  * so this cannot be used as a general re-send. Idempotency comes from the
- * mandatory Idempotency-Key, as for every call to this endpoint.
+ * mandatory Idempotency-Key, as for every call to this endpoint, and, across
+ * keys, from sendSeparateInvoiceEmails re-checking each address under the
+ * send lock: a second retry for an address that is already sent or in
+ * flight is skipped, never mailed again.
  */
 async function retrySeparateDeliveries(
   ctx: ApiV1Context,
   invoice: Invoice & { customer?: Customer },
   requested: readonly string[],
 ) {
+  // Same role rule as separate_recipients on a first send: naming a
+  // recipient in the request is a disclosure only an owner or admin may make.
+  // Checked before anything is read, so a member cannot probe the delivery
+  // history through the refusal reasons either.
+  const { data: membership, error: membershipError } = await ctx.supabase
+    .from('company_members')
+    .select('role')
+    .eq('company_id', ctx.companyId!)
+    .eq('user_id', ctx.userId)
+    .maybeSingle()
+  if (membershipError) {
+    ctx.log.error('invoices.send: failed to authorize separate retry', membershipError)
+    return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, { requestId: ctx.requestId })
+  }
+  if (!membership || !['owner', 'admin'].includes(membership.role)) {
+    return v1ErrorResponseFromCode('FORBIDDEN', ctx.log, {
+      requestId: ctx.requestId,
+      details: { required_roles: ['owner', 'admin'] },
+    })
+  }
+
   const addresses = resolveSeparateInvoiceRecipients({ requestSeparate: requested }).addresses
 
   const { data: company, error: companyErr } = await ctx.supabase
@@ -1072,7 +1114,7 @@ async function retrySeparateDeliveries(
     customer: invoice.customer,
     company: settings,
   }
-  const outcomes = await sendSeparateInvoiceEmails({
+  const { outcomes } = await sendSeparateInvoiceEmails({
     supabase: ctx.supabase,
     emailService,
     companyId: ctx.companyId!,

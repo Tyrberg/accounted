@@ -716,7 +716,7 @@ export const POST = withRouteContext(
     // A failure degrades to PARTIAL; the invoice stays sent and booked once.
     let separateDeliveries: SeparateInvoiceDeliveryOutcome[] = []
     if (statusFlipped && separate.addresses.length > 0) {
-      separateDeliveries = await sendSeparateInvoiceEmails({
+      const separateResult = await sendSeparateInvoiceEmails({
         supabase,
         emailService,
         companyId: companyId!,
@@ -733,6 +733,7 @@ export const POST = withRouteContext(
         pdfBuffer,
         archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
       })
+      separateDeliveries = separateResult.outcomes
       const failed = separateDeliveryFailureCount(separateDeliveries)
       if (failed > 0) {
         opLog.warn('separate invoice deliveries failed', { failed, total: separateDeliveries.length })
@@ -741,6 +742,20 @@ export const POST = withRouteContext(
           reason: `${failed} av ${separateDeliveries.length} separata mejl kunde inte skickas.`,
         })
       }
+      if (!separateResult.planRecorded) {
+        opLog.warn('separate invoice recipient plan could not be recorded')
+        partialFailures.push({
+          step: 'separate_plan',
+          reason: 'Listan över separata mottagare kunde inte sparas. Ett separat mejl som misslyckades innan det registrerades kan inte skickas om.',
+        })
+      }
+    } else if (separate.addresses.length > 0) {
+      // Lost race or flip error: the winning request (or the retry) owns the
+      // separate emails. Say so instead of dropping them silently.
+      partialFailures.push({
+        step: 'separate_delivery',
+        reason: 'De separata mejlen skickades inte eftersom fakturan inte kunde markeras som skickad.',
+      })
     }
 
     // Gated like the steps above: on a lost race the winning request emits

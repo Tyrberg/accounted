@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  customerSeparateAddressCollisionsAfterUpdate,
   exceedsInvoiceEmailRecipientLimit,
+  touchesCustomerRecipientFields,
   findAdditionalInvoiceRecipientCollisions,
   invoiceEmailRecipientCount,
   parseInvoiceRecipientText,
@@ -173,3 +175,37 @@ describe('resolveSeparateInvoiceRecipients', () => {
   })
 })
 
+
+describe('customerSeparateAddressCollisionsAfterUpdate', () => {
+  const stored = {
+    email: 'tenant-a@example.com',
+    invoice_email_cc_addresses: ['copy@example.com'],
+    invoice_email_bcc_addresses: null,
+    invoice_email_separate_addresses: ['tenant-b@example.com'],
+  }
+
+  it('catches a PATCH of email alone that collides with a stored separate address', () => {
+    const update = { email: 'Tenant-B@example.com' }
+    expect(touchesCustomerRecipientFields(update)).toBe(true)
+    expect(customerSeparateAddressCollisionsAfterUpdate(stored, update)).toEqual([
+      { address: 'tenant-b@example.com', conflicts_with: 'email' },
+    ])
+  })
+
+  it('judges a new separate list against the stored copies', () => {
+    expect(customerSeparateAddressCollisionsAfterUpdate(stored, {
+      invoice_email_separate_addresses: ['COPY@example.com', 'tenant-c@example.com'],
+    })).toEqual([{ address: 'COPY@example.com', conflicts_with: 'invoice_email_cc_addresses' }])
+  })
+
+  it('accepts an update that moves an address from separate to email in one go', () => {
+    expect(customerSeparateAddressCollisionsAfterUpdate(stored, {
+      email: 'tenant-b@example.com',
+      invoice_email_separate_addresses: [],
+    })).toEqual([])
+  })
+
+  it('ignores bodies that touch no recipient field', () => {
+    expect(touchesCustomerRecipientFields({})).toBe(false)
+  })
+})

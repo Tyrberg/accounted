@@ -97,6 +97,13 @@ const mockSendTrackedInvoiceEmail = vi.fn(async (input: {
   documentId: 'document-1',
 }))
 const mockReserveInvoiceDelivery = vi.fn().mockResolvedValue('delivery-1')
+const mockRecordSeparatePlan = vi.fn(async () => undefined)
+const mockFindDeliveredSeparate = vi.fn(async () => null as string | null)
+vi.mock('@/lib/invoices/separate-recipient-state', () => ({
+  recordSeparateRecipientPlan: (...args: unknown[]) => mockRecordSeparatePlan(...(args as [])),
+  findDeliveredSeparateEmail: (...args: unknown[]) => mockFindDeliveredSeparate(...(args as [])),
+}))
+
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),

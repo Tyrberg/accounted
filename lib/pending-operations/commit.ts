@@ -2860,8 +2860,8 @@ async function commitSendInvoice(
     return { error: 'Invoice has already been sent', status: 409 }
   }
   // A cancelled invoice keeps its F-series number for ML 17 kap 24§ compliance
-  // but is not a valid faktura: sending it would silently re-activate it (the
-  // status flip below has no guard) and deliver a "MAKULERAD" PDF as if live.
+  // but is not a valid faktura: sending it would deliver a "MAKULERAD" PDF as
+  // if live (the status flip below only guards against a concurrent change).
   // Mirrors the send route's guard (audit C17, this agent path lacked it).
   if (invoice.status === 'cancelled') {
     return {
@@ -3116,7 +3116,17 @@ async function commitSendInvoice(
 
   if (!result.success) return { error: `Failed to send email: ${result.error}`, status: 500 }
 
-  await supabase.from('invoices').update({ status: 'sent' }).eq('id', invoiceId).eq('company_id', companyId)
+  // `.select('id')` tells whether THIS commit moved the draft to sent. Only
+  // the separate emails are gated on it (below): a commit that lost the race
+  // to another send of the same draft must not mail them a second time.
+  const { data: flipRows, error: flipError } = await supabase
+    .from('invoices')
+    .update({ status: 'sent' })
+    .eq('id', invoiceId)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+    .select('id')
+  const statusFlipped = !flipError && Array.isArray(flipRows) && flipRows.length > 0
 
   const isRealInvoice = !invoice.document_type || invoice.document_type === 'invoice'
   let createdJournalEntryId: string | undefined
@@ -3144,7 +3154,7 @@ async function commitSendInvoice(
 
   // One email per separate recipient with the same archived PDF, after the
   // invoice is sent and booked once. A failure is reported, never fatal.
-  const separateDeliveries = separate.addresses.length > 0
+  const separateResult = statusFlipped && separate.addresses.length > 0
     ? await sendSeparateInvoiceEmails({
         supabase,
         emailService,
@@ -3162,8 +3172,10 @@ async function commitSendInvoice(
         pdfBuffer,
         archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
       })
-    : []
+    : null
+  const separateDeliveries = separateResult?.outcomes ?? []
   const separateFailed = separateDeliveryFailureCount(separateDeliveries)
+  const separateNotSent = !statusFlipped && separate.addresses.length > 0
 
   await eventBus.emit({ type: 'invoice.sent', payload: { invoice: invoice as Invoice, userId, companyId } })
 
@@ -3182,11 +3194,15 @@ async function commitSendInvoice(
         : {}),
       ...(result.trackingWarning
         ? { warning: 'Delivery history requires reconciliation.' }
-        : separateFailed > 0
-          ? {
-              warning: `${separateFailed} of ${separateDeliveries.length} separate emails failed. The invoice is sent; retry each failed address with POST /api/v1/companies/{companyId}/invoices/{id}/send and separate_recipients.`,
-            }
-          : {}),
+        : separateNotSent
+          ? { warning: 'The separate emails were not sent because the invoice could not be marked as sent. Reconcile the invoice status.' }
+          : separateFailed > 0
+            ? {
+                warning: `${separateFailed} of ${separateDeliveries.length} separate emails failed. The invoice is sent; retry each failed address with POST /api/v1/companies/{companyId}/invoices/{id}/send and separate_recipients.`,
+              }
+            : separateResult && !separateResult.planRecorded
+              ? { warning: 'The list of separate recipients could not be stored; a separate email that failed before it was recorded cannot be retried.' }
+              : {}),
     },
   }
 }

@@ -111,6 +111,7 @@ const REVIEWED_OUTSIDE_FORK: Record<string, readonly string[]> = {
   // Separate invoice email per payer, built for an upstream PR.
   'invoice-separate-recipients': [
     'app/api/customers/[id]/route.ts',
+    'app/api/customers/__tests__/separate-addresses.test.ts',
     'app/api/customers/route.ts',
     'app/api/invoices/[id]/send/__tests__/route.test.ts',
     'app/api/invoices/[id]/send/route.ts',
@@ -132,14 +133,18 @@ const REVIEWED_OUTSIDE_FORK: Record<string, readonly string[]> = {
     'lib/invoices/__tests__/invoice-separate-deliveries.pg.test.ts',
     'lib/invoices/__tests__/separate-invoice-emails.test.ts',
     'lib/invoices/__tests__/separate-invoice-resend.test.ts',
+    'lib/invoices/__tests__/separate-recipient-state.test.ts',
     'lib/invoices/email-recipients.ts',
     'lib/invoices/invoice-deliveries.ts',
     'lib/invoices/separate-invoice-emails.ts',
     'lib/invoices/separate-invoice-resend.ts',
+    'lib/invoices/separate-recipient-state.ts',
     'lib/pending-operations/commit.ts',
+    'lib/reports/full-archive-export.ts',
     'messages/en.json',
     'messages/sv.json',
     'supabase/migrations/20261222120000_customer_invoice_email_separate_addresses.sql',
+    'supabase/migrations/20261223090000_invoice_separate_recipients.sql',
     'types/index.ts',
   ],
   'invoice-accrual-single-month': [

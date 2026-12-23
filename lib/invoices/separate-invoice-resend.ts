@@ -1,6 +1,12 @@
 import { computeSHA256, downloadDocumentObject } from '@/lib/core/documents/document-service'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { ArchivedInvoicePdf } from '@/lib/invoices/invoice-deliveries'
+import {
+  isSeparateDeliveryTo,
+  loadSeparateRecipientPlan,
+  mayHaveDelivered,
+  separateAddressKey,
+} from '@/lib/invoices/separate-recipient-state'
 
 /** Invoice statuses on which a failed separate email may be sent again. */
 export const SEPARATE_RESEND_STATUSES = ['sent', 'overdue'] as const
@@ -8,6 +14,8 @@ export const SEPARATE_RESEND_STATUSES = ['sent', 'overdue'] as const
 export type SeparateResendRefusal =
   | 'not_a_separate_recipient'
   | 'already_delivered'
+  /** An earlier attempt was handed to the provider but never confirmed. */
+  | 'delivery_unconfirmed'
   | 'archived_pdf_unavailable'
 
 export type SeparateResendContext =
@@ -31,30 +39,21 @@ interface DeliveryRow {
   created_at: string
 }
 
-function key(address: string): string {
-  return address.trim().toLocaleLowerCase('en-US')
-}
-
-function isSingleRecipient(row: DeliveryRow, address: string): boolean {
-  const to = row.to_addresses ?? []
-  return (
-    to.length === 1
-    && key(to[0]) === key(address)
-    && (row.cc_addresses ?? []).length === 0
-    && (row.bcc_addresses ?? []).length === 0
-  )
-}
-
 /**
  * Validate a retry of separate invoice emails on an already issued invoice
  * and load the exact PDF that was sent.
  *
  * The only resend this opens is the one a partial failure needs: every
- * requested address must already have had a separate email attempt for this
- * invoice (only that address in To, no copies) and none of those attempts may
- * have succeeded. Anything else (a new address, a recipient that already got
- * the invoice, the main recipient) is refused, so the endpoint never becomes a
- * general re-send or a way to mail the invoice to someone new.
+ * requested address must be a separate recipient of this invoice, either in
+ * the plan the send recorded (invoice_separate_recipients) or on an earlier
+ * separate email attempt (only that address in To, no copies), and no earlier
+ * attempt to it may have reached the provider. Only 'failed' attempts count
+ * as not delivered: a 'pending' one may have left (finalize_failed) and is
+ * refused as delivery_unconfirmed. Anything else (a new address, a recipient
+ * that already got the invoice, the main recipient) is refused, so the
+ * endpoint never becomes a general re-send or a way to mail the invoice to
+ * someone new. The check is repeated per address under the send lock in
+ * sendSeparateInvoiceEmails, so two concurrent retries cannot both send.
  *
  * The PDF is the archived copy of the issued invoice, verified against its
  * SHA-256, never a fresh render: the faktura the recipient gets must be the
@@ -79,18 +78,33 @@ export async function loadSeparateResendContext(args: {
   if (error || !data) return { ok: false, reason: 'archived_pdf_unavailable' }
   const rows = data as DeliveryRow[]
 
+  const plan = await loadSeparateRecipientPlan({
+    companyId: args.companyId,
+    invoiceId: args.invoiceId,
+  })
+  if (!plan) return { ok: false, reason: 'archived_pdf_unavailable' }
+
   const notSeparate: string[] = []
   const alreadyDelivered: string[] = []
+  const unconfirmed: string[] = []
   for (const address of args.addresses) {
-    const attempts = rows.filter((row) => isSingleRecipient(row, address))
-    if (attempts.length === 0) notSeparate.push(address)
-    else if (attempts.some((row) => row.status === 'sent')) alreadyDelivered.push(address)
+    const attempts = rows.filter((row) => isSeparateDeliveryTo(row, address))
+    if (attempts.length === 0 && !plan.has(separateAddressKey(address))) {
+      notSeparate.push(address)
+    } else if (attempts.some((row) => row.status === 'sent' || row.status === 'marked_sent')) {
+      alreadyDelivered.push(address)
+    } else if (attempts.some(mayHaveDelivered)) {
+      unconfirmed.push(address)
+    }
   }
   if (notSeparate.length > 0) {
     return { ok: false, reason: 'not_a_separate_recipient', addresses: notSeparate }
   }
   if (alreadyDelivered.length > 0) {
     return { ok: false, reason: 'already_delivered', addresses: alreadyDelivered }
+  }
+  if (unconfirmed.length > 0) {
+    return { ok: false, reason: 'delivery_unconfirmed', addresses: unconfirmed }
   }
 
   // The first successful delivery is the issuing email; its archived PDF is

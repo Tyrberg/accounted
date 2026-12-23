@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server'
 import { validateBody } from '@/lib/api/validate'
 import { UpdateCustomerSchema } from '@/lib/api/schemas'
+import {
+  customerSeparateAddressCollisionsAfterUpdate,
+  touchesCustomerRecipientFields,
+} from '@/lib/invoices/email-recipients'
 import { validateVatNumber } from '@/lib/vat/vies-client'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -151,6 +155,29 @@ export const PATCH = withRouteContext(
         messageEn: COUNTRY_CONSISTENCY_MESSAGES[countryIssue].en,
         details: { issue: countryIssue, field: 'country' },
       })
+    }
+
+    // A separate invoice recipient must not also be on the main email, judged
+    // on the row as it will END UP: a PATCH of email (or CC/BCC) alone can
+    // otherwise collide with a stored separate address and block every send.
+    if (touchesCustomerRecipientFields(body)) {
+      const { data: storedRecipients, error: storedRecipientsError } = await supabase
+        .from('customers')
+        .select('email, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses')
+        .eq('id', id)
+        .eq('company_id', companyId)
+        .single()
+      if (storedRecipientsError || !storedRecipients) {
+        opLog.error('customer recipient lookup before update failed', storedRecipientsError)
+        return errorResponseFromCode('CUSTOMER_UPDATE_FAILED', opLog, { requestId })
+      }
+      const collisions = customerSeparateAddressCollisionsAfterUpdate(storedRecipients, body)
+      if (collisions.length > 0) {
+        return errorResponseFromCode('VALIDATION_ERROR', opLog, {
+          requestId,
+          details: { field: 'invoice_email_separate_addresses', collisions },
+        })
+      }
     }
 
     const updateData: Record<string, unknown> = {}
