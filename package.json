@@ -60,14 +60,14 @@
     "framer-motion": "^12.42.2",
     "fuse.js": "^7.4.2",
     "ics": "^3.12.0",
-    "js-yaml": "4.3.1",
+    "js-yaml": "4.3.3",
     "jszip": "^3.10.1",
     "lucide-react": "^1.24.0",
-    "mailparser": "^3.9.14",
-    "next": "16.3.1",
+    "mailparser": "^3.15.5",
+    "next": "16.4.6",
     "next-intl": "^4.13.2",
     "next-themes": "^0.4.6",
-    "nodemailer": "9.0.5",
+    "nodemailer": "10.6.7",
     "pdf-lib": "^1.17.1",
     "posthog-js": "^1.407.3",
     "posthog-node": "^5.46.1",
@@ -80,13 +80,13 @@
     "remark-gfm": "^4.0.1",
     "resend": "^6.17.2",
     "server-only": "^0.0.1",
-    "sharp": "^0.35.3",
+    "sharp": "^0.35.6",
     "stripe": "^22.3.1",
     "swr": "^2.4.2",
     "tailwind-merge": "^3.6.0",
     "web-push": "^3.6.7",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -110,7 +110,8 @@
   },
   "overrides": {
     "html-to-text": "10.0.1",
-    "sharp": "^0.35.3",
-    "postcss": "^8.5.18"
+    "sharp": "^0.35.6",
+    "postcss": "^8.5.18",
+    "htmlparser2": "^12.0.0"
   }
 }

@@ -232,6 +232,13 @@ const REVIEWED_OUTSIDE_FORK: Record<string, readonly string[]> = {
     'supabase/migrations/20261115120000_svea_no_merchant_label_backfill.sql',
     'tests/pg/svea-no-merchant-label-backfill.pg.test.ts',
   ],
+  // Patched versions for critical and high advisories (2026-12-23).
+  'dependency-security-bumps': [
+    'package.json',
+    'package-lock.json',
+    'next.config.ts',
+    'scripts/checks/no-new-antipatterns.mjs',
+  ],
 }
 
 function findUnreviewedPaths(adaptations: typeof manifest.adaptations): string[] {
