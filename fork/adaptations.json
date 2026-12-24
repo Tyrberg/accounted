@@ -848,6 +848,49 @@
           "reason": "The shared invoice-month helper is gone."
         }
       ]
+    },
+    {
+      "id": "dependency-security-bumps",
+      "tier": 2,
+      "summary": "Patched dependency versions for critical and high advisories, with the config and guard changes they require.",
+      "why": "The advisories sit in versions upstream still resolves, and no configuration can change what the lockfile installs. next 16.4 needs deprecated.looseRouteMatching in next.config.ts, and the exact nodemailer pin in scripts/checks/no-new-antipatterns.mjs moves with the version. On an upstream merge, keep whichever version is higher and regenerate package-lock.json with npm install. It lands directly on main, the same documented deviation from the tier 2 procedure in fork/README.md section 4 as the other fork patches. Retire the entry once upstream resolves patched versions.",
+      "paths": [
+        "package.json",
+        "package-lock.json",
+        "next.config.ts",
+        "scripts/checks/no-new-antipatterns.mjs"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "package-lock.json",
+          "pattern": "\"node_modules/next\": \\{\\s*\"version\": \"(16\\.4\\.([6-9]|[1-9]\\d)|16\\.([5-9]|[1-9]\\d)\\.|(1[7-9]|[2-9]\\d)\\.)",
+          "reason": "The lockfile resolves a next version older than 16.4.6, so the patched release was reverted."
+        },
+        {
+          "kind": "local-contains",
+          "path": "package.json",
+          "pattern": "\"htmlparser2\": \"\\^1[2-9]\\.",
+          "reason": "The htmlparser2 override is gone, so the mail parsers can resolve the vulnerable domutils chain again."
+        },
+        {
+          "kind": "local-contains",
+          "path": "next.config.ts",
+          "pattern": "looseRouteMatching: true",
+          "reason": "The next 16.4 route matching opt-out is gone, so the settings modal's intercepting route breaks the build."
+        },
+        {
+          "kind": "local-contains",
+          "path": "scripts/checks/no-new-antipatterns.mjs",
+          "pattern": "name: 'nodemailer',\\s*version: '(10\\.(6\\.([7-9]|[1-9]\\d)|([7-9]|[1-9]\\d)\\.)|(1[1-9]|[2-9]\\d)\\.)",
+          "reason": "The guard pins nodemailer below 10.6.7, so the pin would force the vulnerable version back."
+        }
+      ]
     }
   ]
 }

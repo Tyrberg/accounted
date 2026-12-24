@@ -123,6 +123,11 @@ const nextConfig: NextConfig = {
   // PostHog sends trailing-slash API requests; without this Next 308s them
   // and the events are lost. Required by the reverse proxy below.
   skipTrailingSlashRedirect: true,
+  // Next 16.4 rejects an intercepting route without a page of the same pattern.
+  // The settings modal intercepts /settings/[[...section]], while the full
+  // pages are static segments under app/(dashboard)/settings. Keep the 16.3
+  // matching until the routes are restructured or this opt-out is removed.
+  deprecated: { looseRouteMatching: true },
   experimental: {
     optimizePackageImports: ['recharts', 'date-fns', 'framer-motion'],
     // Client router cache for dynamic routes: a page visited in the last
