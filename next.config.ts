@@ -130,7 +130,6 @@ const nextConfig: NextConfig = {
   deprecated: { looseRouteMatching: true },
   experimental: {
     optimizePackageImports: ['recharts', 'date-fns', 'framer-motion'],
-    turbopackPluginRuntimeStrategy: 'workerThreads',
     // Client router cache for dynamic routes: a page visited in the last
     // 30 s (back/forward, re-clicking a nav item) re-renders from the cached
     // RSC payload instead of a new server request through the auth proxy.
