@@ -21,6 +21,10 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { UpdateCustomerSchema } from '@/lib/api/schemas'
+import {
+  customerSeparateAddressCollisionsAfterUpdate,
+  touchesCustomerRecipientFields,
+} from '@/lib/invoices/email-recipients'
 import { validateVatNumber } from '@/lib/vat/vies-client'
 import { COUNTRY_CONSISTENCY_MESSAGES, checkCountryConsistency } from '@/lib/vat/country-codes'
 
@@ -59,6 +63,7 @@ const CustomerDetail = z.object({
   phone: z.string().nullable(),
   invoice_email_cc_addresses: z.array(z.string()).nullable(),
   invoice_email_bcc_addresses: z.array(z.string()).nullable(),
+  invoice_email_separate_addresses: z.array(z.string()),
   address_line1: z.string().nullable(),
   address_line2: z.string().nullable(),
   postal_code: z.string().nullable(),
@@ -82,7 +87,7 @@ const OPEN_INVOICE_STATUSES = ['sent', 'partially_paid', 'overdue']
 // Explicit projection. Excludes user_id, company_id (internal scoping),
 // and vat_number_validated_at (internal timestamp not in the public schema).
 const CUSTOMER_DETAIL_COLUMNS =
-  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
+  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
 
 const OPEN_INVOICE_COLUMNS =
   'id, invoice_number, invoice_date, due_date, status, currency, total, remaining_amount'
@@ -402,6 +407,31 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       })
     }
 
+    // A separate invoice recipient must not also be on the main email, judged
+    // on the row as it will END UP: a PATCH of email (or CC/BCC) alone can
+    // otherwise collide with a stored separate address and block every send.
+    if (touchesCustomerRecipientFields(body)) {
+      const { data: storedRecipients, error: storedRecipientsError } = await ctx.supabase
+        .from('customers')
+        .select('email, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses')
+        .eq('company_id', ctx.companyId!)
+        .eq('id', customerId)
+        .maybeSingle()
+      if (storedRecipientsError) {
+        ctx.log.error('customers.update: recipient lookup failed', storedRecipientsError)
+        return v1ErrorResponseFromCode('INTERNAL_ERROR', ctx.log, { requestId: ctx.requestId })
+      }
+      if (storedRecipients) {
+        const collisions = customerSeparateAddressCollisionsAfterUpdate(storedRecipients, body)
+        if (collisions.length > 0) {
+          return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+            requestId: ctx.requestId,
+            details: { field: 'invoice_email_separate_addresses', collisions },
+          })
+        }
+      }
+    }
+
     // Build the partial update set. Fields explicitly set to undefined in
     // the body are not in the resulting object (Zod strips undefined). null
     // IS allowed and means "clear the field" (or, for archived_at, "un-archive").
@@ -414,6 +444,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       'phone',
       'invoice_email_cc_addresses',
       'invoice_email_bcc_addresses',
+      'invoice_email_separate_addresses',
       'address_line1',
       'address_line2',
       'postal_code',

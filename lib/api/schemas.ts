@@ -13,7 +13,10 @@ import { countCalendarMonths, invoiceMonthOnlyAccrualRows } from '@/lib/bookkeep
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { validateEmployeeBankAccount } from '@/lib/salary/payment/bank-account'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
-import { MAX_INVOICE_EMAIL_COPY_RECIPIENTS } from '@/lib/invoices/email-recipients'
+import {
+  MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
+} from '@/lib/invoices/email-recipients'
 import { INVOICE_POSTING_ACCOUNT_REGEX } from '@/lib/invoices/posting-account'
 import { computeLineNet } from '@/lib/invoices/line-amounts'
 import {
@@ -107,6 +110,14 @@ const invoiceEmailAddressList = z
   .max(
     MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
     `Högst ${MAX_INVOICE_EMAIL_COPY_RECIPIENTS} kopiemottagare är tillåtna`,
+  )
+
+/** Recipients who each get the invoice as their own email. */
+const invoiceSeparateAddressList = z
+  .array(invoiceEmailAddress)
+  .max(
+    MAX_INVOICE_EMAIL_RECIPIENTS,
+    `Högst ${MAX_INVOICE_EMAIL_RECIPIENTS} separata mottagare är tillåtna`,
   )
 
 /** Invoice-line posting account: an asset, liability/equity, or revenue account. */
@@ -941,6 +952,8 @@ export const InvoicesBulkBookSchema = z.object({
 export const SendInvoiceSchema = MarkInvoiceSentSchema.extend({
   additional_cc: invoiceEmailAddressList.optional(),
   additional_bcc: invoiceEmailAddressList.optional(),
+  // Each address gets its own email (only that address in To, no copies).
+  separate_recipients: invoiceSeparateAddressList.optional(),
 }).refine(
   (data) => (
     (data.additional_cc?.length ?? 0) + (data.additional_bcc?.length ?? 0)
@@ -979,6 +992,43 @@ const countryCode = z.string().transform((value, ctx) => {
 })
 export const CountryCodeSchema = emptyStringAsUndefined(countryCode)
 
+/**
+ * A customer's separate invoice recipient must not also be its invoice email,
+ * a CC or a BCC: the separate email exists so that address does not appear on
+ * the shared one. Checked on the fields present in the body; the send routes
+ * check the stored combination again before any number is allocated.
+ */
+function addSeparateAddressCollisionIssues(
+  customer: {
+    email?: string
+    invoice_email_cc_addresses?: string[] | null
+    invoice_email_bcc_addresses?: string[] | null
+    invoice_email_separate_addresses?: string[]
+  },
+  ctx: z.RefinementCtx,
+) {
+  const separate = customer.invoice_email_separate_addresses ?? []
+  if (separate.length === 0) return
+  const occupied = new Map<string, string>()
+  const add = (address: string | undefined, field: string) => {
+    const key = address?.trim().toLocaleLowerCase('en-US')
+    if (key && !occupied.has(key)) occupied.set(key, field)
+  }
+  add(customer.email, 'email')
+  for (const address of customer.invoice_email_cc_addresses ?? []) add(address, 'invoice_email_cc_addresses')
+  for (const address of customer.invoice_email_bcc_addresses ?? []) add(address, 'invoice_email_bcc_addresses')
+  separate.forEach((address, index) => {
+    const conflict = occupied.get(address.trim().toLocaleLowerCase('en-US'))
+    if (conflict) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['invoice_email_separate_addresses', index],
+        message: `${address} is already the customer's ${conflict}; a separate recipient cannot also be on the main email`,
+      })
+    }
+  })
+}
+
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required'),
   customer_type: CustomerTypeSchema,
@@ -995,6 +1045,7 @@ export const CreateCustomerSchema = z.object({
   phone: z.string().optional(),
   invoice_email_cc_addresses: invoiceEmailAddressList.nullable().optional(),
   invoice_email_bcc_addresses: invoiceEmailAddressList.nullable().optional(),
+  invoice_email_separate_addresses: invoiceSeparateAddressList.optional(),
   address_line1: z.string().optional(),
   address_line2: z.string().optional(),
   postal_code: z.string().optional(),
@@ -1095,6 +1146,7 @@ export const CreateCustomerSchema = z.object({
       message: `At most ${MAX_INVOICE_EMAIL_COPY_RECIPIENTS} customer invoice copy recipients are allowed in total`,
     })
   }
+  addSeparateAddressCollisionIssues(customer, ctx)
 }).transform((input) => {
   // The resolved country (see the superRefine above): always a code here,
   // the refine has already rejected the cases where none can be derived.
@@ -1127,6 +1179,7 @@ export const UpdateCustomerSchema = z.object({
   phone: z.string().optional(),
   invoice_email_cc_addresses: invoiceEmailAddressList.nullable().optional(),
   invoice_email_bcc_addresses: invoiceEmailAddressList.nullable().optional(),
+  invoice_email_separate_addresses: invoiceSeparateAddressList.optional(),
   address_line1: z.string().optional(),
   address_line2: z.string().optional(),
   postal_code: z.string().optional(),
@@ -1166,6 +1219,7 @@ export const UpdateCustomerSchema = z.object({
       message: `At most ${MAX_INVOICE_EMAIL_COPY_RECIPIENTS} customer invoice copy recipients are allowed in total`,
     })
   }
+  addSeparateAddressCollisionIssues(customer, ctx)
 })
 
 // ============================================================

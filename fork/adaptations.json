@@ -848,6 +848,81 @@
           "reason": "The shared invoice-month helper is gone."
         }
       ]
+    },
+    {
+      "id": "invoice-separate-recipients",
+      "tier": 2,
+      "summary": "An invoice can be emailed separately to each of several payers: one email per address with only that address in To, recorded as its own delivery, retryable alone on a sent invoice.",
+      "why": "A customer with several payers (co-tenants) needs each payer addressed directly instead of as a visible copy on one email; when payers see each other on the same email, nobody feels responsible. Upstream has no way to send one invoice as several separate emails. Built generally for an upstream PR and carried on main until upstream decides.",
+      "paths": [
+        "app/api/customers/[id]/route.ts",
+        "app/api/customers/__tests__/separate-addresses.test.ts",
+        "app/api/customers/route.ts",
+        "app/api/invoices/[id]/send/__tests__/route.test.ts",
+        "app/api/invoices/[id]/send/route.ts",
+        "app/api/v1/companies/[companyId]/customers/[id]/route.ts",
+        "app/api/v1/companies/[companyId]/customers/bulk-create/route.ts",
+        "app/api/v1/companies/[companyId]/customers/route.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/send/__tests__/route.test.ts",
+        "app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts",
+        "components/customers/CustomerForm.tsx",
+        "components/invoices/SendInvoiceDialog.tsx",
+        "components/invoices/SendRecipientsPerEmail.tsx",
+        "components/invoices/__tests__/SendRecipientsPerEmail.test.tsx",
+        "extensions/general/mcp-server/server.ts",
+        "lib/api/__tests__/customer-separate-addresses-schema.test.ts",
+        "lib/api/schemas.ts",
+        "lib/errors/structured-errors.ts",
+        "lib/invoices/__tests__/email-recipients.test.ts",
+        "lib/invoices/__tests__/invoice-deliveries.test.ts",
+        "lib/invoices/__tests__/invoice-separate-deliveries.pg.test.ts",
+        "lib/invoices/__tests__/separate-invoice-emails.test.ts",
+        "lib/invoices/__tests__/separate-invoice-resend.test.ts",
+        "lib/invoices/__tests__/separate-recipient-state.test.ts",
+        "lib/invoices/email-recipients.ts",
+        "lib/invoices/invoice-deliveries.ts",
+        "lib/invoices/separate-invoice-emails.ts",
+        "lib/invoices/separate-invoice-resend.ts",
+        "lib/invoices/separate-recipient-state.ts",
+        "lib/pending-operations/commit.ts",
+        "lib/reports/full-archive-export.ts",
+        "messages/en.json",
+        "messages/sv.json",
+        "supabase/migrations/20261222120000_customer_invoice_email_separate_addresses.sql",
+        "supabase/migrations/20261223090000_invoice_separate_recipients.sql",
+        "types/index.ts"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "planned"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "lib/invoices/separate-invoice-emails.ts",
+          "pattern": "export async function sendSeparateInvoiceEmails",
+          "reason": "The per-recipient send helper is gone, so separate recipients are no longer emailed."
+        },
+        {
+          "kind": "local-contains",
+          "path": "app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts",
+          "pattern": "separate_recipients",
+          "reason": "The v1 send endpoint no longer accepts separate recipients or the retry of a failed one."
+        },
+        {
+          "kind": "local-contains",
+          "path": "supabase/migrations/20261222120000_customer_invoice_email_separate_addresses.sql",
+          "pattern": "invoice_email_separate_addresses",
+          "reason": "The customer column for separate recipients is no longer created."
+        },
+        {
+          "kind": "local-contains",
+          "path": "supabase/migrations/20261223090000_invoice_separate_recipients.sql",
+          "pattern": "record_invoice_separate_recipients",
+          "reason": "The per-invoice plan of separate recipients is gone, so a failed separate email that never got a delivery row can no longer be retried."
+        }
+      ]
     }
   ]
 }

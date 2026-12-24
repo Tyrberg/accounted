@@ -97,6 +97,13 @@ const mockSendTrackedInvoiceEmail = vi.fn(async (input: {
   documentId: 'document-1',
 }))
 const mockReserveInvoiceDelivery = vi.fn().mockResolvedValue('delivery-1')
+const mockRecordSeparatePlan = vi.fn(async () => undefined)
+const mockFindDeliveredSeparate = vi.fn(async () => null as string | null)
+vi.mock('@/lib/invoices/separate-recipient-state', () => ({
+  recordSeparateRecipientPlan: (...args: unknown[]) => mockRecordSeparatePlan(...(args as [])),
+  findDeliveredSeparateEmail: (...args: unknown[]) => mockFindDeliveredSeparate(...(args as [])),
+}))
+
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),
@@ -608,6 +615,75 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(emitSpy).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'invoice.sent' })
     )
+  })
+
+  it('sends each separate recipient its own email after the main one and books once', async () => {
+    const separateCustomer = { ...customer, invoice_email_separate_addresses: ['tenant-b@example.com'] }
+    enqueue({ data: { ...invoice, customer: separateCustomer }, error: null })
+    enqueue({ data: { ...company, invoice_email_cc_addresses: [], invoice_email_bcc_addresses: [] }, error: null })
+    // Per-send separate recipient needs the owner/admin check.
+    enqueue({ data: { role: 'owner' }, error: null })
+    mockSendEmail
+      .mockResolvedValueOnce({ success: true, messageId: 'msg-main' })
+      .mockResolvedValueOnce({ success: true, messageId: 'msg-b' })
+      .mockResolvedValueOnce({ success: false, error: 'mailbox_full' })
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: [{ id: 'inv-1' }], error: null })
+    enqueue({ data: null, error: null })
+
+    const request = createMockRequest('/api/invoices/inv-1/send', {
+      method: 'POST',
+      body: { separate_recipients: ['tenant-c@example.com'] },
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+    const { status, body } = await parseJsonResponse<{
+      success: boolean
+      partial?: boolean
+      partial_failures?: Array<{ step: string }>
+      separate_deliveries: Array<{ address: string; status: string; error_code: string | null }>
+    }>(response)
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(body.separate_deliveries).toEqual([
+      expect.objectContaining({ address: 'tenant-b@example.com', status: 'sent', error_code: null }),
+      expect.objectContaining({ address: 'tenant-c@example.com', status: 'failed', error_code: 'provider_failed' }),
+    ])
+    expect(body.partial).toBe(true)
+    expect(body.partial_failures).toEqual([expect.objectContaining({ step: 'separate_delivery' })])
+    expect(mockSendEmail).toHaveBeenCalledTimes(3)
+    expect(mockSendEmail.mock.calls[0][0]).toEqual(expect.objectContaining({ to: ['kund@test.se'] }))
+    expect(mockSendEmail.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ to: ['tenant-b@example.com'], cc: [], bcc: [], subject: 'Faktura F-2024001' }),
+    )
+    expect(mockSendEmail.mock.calls[2][0]).toEqual(
+      expect.objectContaining({ to: ['tenant-c@example.com'], cc: [], bcc: [] }),
+    )
+    expect(mockSendTrackedInvoiceEmail.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ archivedDocument: { id: 'document-1', sha256_hash: undefined } }),
+    )
+    expect(mockCreateInvoiceJournalEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a separate recipient who is the customer email before allocation', async () => {
+    const separateCustomer = { ...customer, invoice_email_separate_addresses: ['KUND@test.se'] }
+    enqueue({ data: { ...invoice, customer: separateCustomer }, error: null })
+    enqueue({ data: company, error: null })
+
+    const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST', body: {} })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; details: { field: string; collisions: Array<{ field: string; conflicts_with: string }> } }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details.field).toBe('separate_recipients')
+    expect(body.error.details.collisions).toEqual([
+      expect.objectContaining({ field: 'customer_separate', conflicts_with: 'to' }),
+    ])
+    expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
   it('issues and books a credit-note draft through the email send flow', async () => {

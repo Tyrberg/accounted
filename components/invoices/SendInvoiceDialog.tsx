@@ -40,7 +40,9 @@ import {
   MAX_INVOICE_EMAIL_RECIPIENTS,
   parseInvoiceRecipientText,
   resolveInvoiceEmailRecipients,
+  resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
+import SendRecipientsPerEmail from '@/components/invoices/SendRecipientsPerEmail'
 
 interface SendInvoiceDialogProps {
   open: boolean
@@ -258,11 +260,20 @@ export default function SendInvoiceDialog({
     additionalCc,
     additionalBcc,
   })
+  // Separate recipients come from the customer record; each gets an email
+  // of their own after the main one. The routes refuse an overlap with the
+  // main email, so the dialog says so before the send is attempted.
+  const separateRecipients = resolveSeparateInvoiceRecipients({
+    customerSeparate: invoice.customer.invoice_email_separate_addresses,
+    main: resolvedRecipients,
+  })
   const recipientError = invalidAdditionalRecipient
     ? t('recipient_invalid', { address: invalidAdditionalRecipient })
     : exceedsInvoiceEmailRecipientLimit(resolvedRecipients)
       ? t('recipient_too_many', { count: MAX_INVOICE_EMAIL_RECIPIENTS })
-      : null
+      : separateRecipients.collisions.length > 0
+        ? t('recipient_separate_collision', { address: separateRecipients.collisions[0].address })
+        : null
 
   // Seed the editable grid from the proposal once per open; edits must not be
   // clobbered by re-renders, so proposedLines is deliberately not a dependency.
@@ -563,6 +574,13 @@ export default function SendInvoiceDialog({
                     )}
                   </>
                 )}
+                {!canCustomizeRecipients && recipientError && (
+                  <p className="text-sm text-destructive" role="alert">{recipientError}</p>
+                )}
+                <SendRecipientsPerEmail
+                  main={resolvedRecipients}
+                  separate={separateRecipients.addresses}
+                />
               </div>
             )}
             {showJournalPreview && editable ? (

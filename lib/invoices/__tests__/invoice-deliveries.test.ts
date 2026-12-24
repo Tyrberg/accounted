@@ -330,4 +330,59 @@ describe('invoice delivery tracking', () => {
       p_sent_at: '2026-07-22T10:30:00.000Z',
     })
   })
+
+  describe('with an already archived PDF', () => {
+    const archivedDocument = { id: 'document-shared', sha256_hash: 'sha256-shared' }
+
+    it('references the archived document instead of storing a duplicate', async () => {
+      const { supabase, rpcSpy } = makeSupabase()
+      const sendEmail = vi.fn().mockResolvedValue({ success: true, provider: 'resend', messageId: 'm-1' })
+
+      const result = await sendTrackedInvoiceEmail({
+        ...makeInput(supabase, makeEmailService(sendEmail)),
+        archivedDocument,
+      })
+
+      expect(mockUploadDocument).not.toHaveBeenCalled()
+      expect(rpcSpy).toHaveBeenCalledWith(
+        'capture_invoice_delivery_payload',
+        expect.objectContaining({
+          p_document_attachment_id: 'document-shared',
+          p_attachment_sha256: 'sha256-shared',
+        }),
+      )
+      expect(result).toEqual(expect.objectContaining({
+        success: true,
+        documentId: 'document-shared',
+        documentSha256: 'sha256-shared',
+      }))
+    })
+
+    it('never deletes the shared document when the provider fails', async () => {
+      const { supabase } = makeSupabase()
+      const sendEmail = vi.fn().mockResolvedValue({ success: false, provider: 'resend', error: 'rejected' })
+
+      const result = await sendTrackedInvoiceEmail({
+        ...makeInput(supabase, makeEmailService(sendEmail)),
+        archivedDocument,
+      })
+
+      expect(result.success).toBe(false)
+      expect(mockDeleteDocument).not.toHaveBeenCalled()
+    })
+
+    it('never deletes the shared document when the snapshot cannot be saved', async () => {
+      const { supabase } = makeSupabase({ snapshotError: { message: 'denied' } })
+      const sendEmail = vi.fn()
+
+      await expect(sendTrackedInvoiceEmail({
+        ...makeInput(supabase, makeEmailService(sendEmail)),
+        archivedDocument,
+      })).rejects.toBeInstanceOf(InvoiceDeliverySnapshotError)
+
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(mockDeleteDocument).not.toHaveBeenCalled()
+    })
+  })
 })
+

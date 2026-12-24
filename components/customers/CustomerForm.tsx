@@ -18,6 +18,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
   EMAIL_PATTERN,
   MAX_INVOICE_EMAIL_COPY_RECIPIENTS,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
   parseInvoiceRecipientText,
 } from '@/lib/invoices/email-recipients'
 import {
@@ -65,6 +66,7 @@ export default function CustomerForm({
     phone: z.string().optional(),
     invoice_email_cc_addresses: z.string().optional(),
     invoice_email_bcc_addresses: z.string().optional(),
+    invoice_email_separate_addresses: z.string().optional(),
     address_line1: z.string().optional(),
     address_line2: z.string().optional(),
     postal_code: z.string().optional(),
@@ -128,9 +130,11 @@ export default function CustomerForm({
     }
     const cc = parseInvoiceRecipientText(customer.invoice_email_cc_addresses ?? '')
     const bcc = parseInvoiceRecipientText(customer.invoice_email_bcc_addresses ?? '')
+    const separate = parseInvoiceRecipientText(customer.invoice_email_separate_addresses ?? '')
     for (const [field, addresses] of [
       ['invoice_email_cc_addresses', cc],
       ['invoice_email_bcc_addresses', bcc],
+      ['invoice_email_separate_addresses', separate],
     ] as const) {
       const invalid = addresses.find((address) => !EMAIL_PATTERN.test(address))
       if (invalid) {
@@ -146,6 +150,26 @@ export default function CustomerForm({
         code: 'custom',
         path: ['invoice_email_cc_addresses'],
         message: t('invoice_email_too_many', { count: MAX_INVOICE_EMAIL_COPY_RECIPIENTS }),
+      })
+    }
+    if (separate.length > MAX_INVOICE_EMAIL_RECIPIENTS) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['invoice_email_separate_addresses'],
+        message: t('invoice_email_separate_too_many', { count: MAX_INVOICE_EMAIL_RECIPIENTS }),
+      })
+    }
+    // A separate recipient gets an email of their own precisely so they are
+    // not on the shared one; the API refuses the overlap, so say it here.
+    const shared = new Set(
+      [customer.email ?? '', ...cc, ...bcc].map((address) => address.trim().toLowerCase()).filter(Boolean),
+    )
+    const overlap = separate.find((address) => shared.has(address.toLowerCase()))
+    if (overlap) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['invoice_email_separate_addresses'],
+        message: t('invoice_email_separate_overlap', { address: overlap }),
       })
     }
   }), [t, locale])
@@ -169,6 +193,7 @@ export default function CustomerForm({
       phone: initialData?.phone || '',
       invoice_email_cc_addresses: initialData?.invoice_email_cc_addresses?.join('\n') ?? '',
       invoice_email_bcc_addresses: initialData?.invoice_email_bcc_addresses?.join('\n') ?? '',
+      invoice_email_separate_addresses: initialData?.invoice_email_separate_addresses?.join('\n') ?? '',
       address_line1: initialData?.address_line1 || '',
       postal_code: initialData?.postal_code || '',
       city: initialData?.city || '',
@@ -254,6 +279,7 @@ export default function CustomerForm({
     const {
       invoice_email_cc_addresses: ccText,
       invoice_email_bcc_addresses: bccText,
+      invoice_email_separate_addresses: separateText,
       ...customerData
     } = data
     const isEditing = initialData !== undefined
@@ -270,6 +296,7 @@ export default function CustomerForm({
       invoice_email_bcc_addresses: bccText
         ? parseInvoiceRecipientText(bccText)
         : isEditing ? [] : null,
+      invoice_email_separate_addresses: parseInvoiceRecipientText(separateText ?? ''),
     }
     // A mask means "unchanged", whichever form it is. Sending it would be
     // harmless (the route ignores masks too) but omitting it keeps the intent
@@ -402,6 +429,19 @@ export default function CustomerForm({
           </div>
         </div>
         <p className="text-xs text-muted-foreground">{t('invoice_email_hint')}</p>
+        <div className="space-y-2">
+          <Label htmlFor="invoice_email_separate_addresses">{t('invoice_email_separate_label')}</Label>
+          <Textarea
+            id="invoice_email_separate_addresses"
+            rows={3}
+            placeholder={t('invoice_email_placeholder')}
+            {...register('invoice_email_separate_addresses')}
+          />
+          {errors.invoice_email_separate_addresses && (
+            <p className="text-sm text-destructive">{errors.invoice_email_separate_addresses.message}</p>
+          )}
+          <p className="text-xs text-muted-foreground">{t('invoice_email_separate_hint')}</p>
+        </div>
       </div>
 
       {/* Address */}

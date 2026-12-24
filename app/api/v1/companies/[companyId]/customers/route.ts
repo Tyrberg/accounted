@@ -237,6 +237,7 @@ const CustomerCreated = z.object({
   phone: z.string().nullable(),
   invoice_email_cc_addresses: z.array(z.string()).nullable(),
   invoice_email_bcc_addresses: z.array(z.string()).nullable(),
+  invoice_email_separate_addresses: z.array(z.string()),
   address_line1: z.string().nullable(),
   address_line2: z.string().nullable(),
   postal_code: z.string().nullable(),
@@ -257,7 +258,7 @@ const CustomerCreated = z.object({
 // Drop vat_number_validated_at: declared in neither CustomerCreated nor
 // CustomerDetail; an internal timestamp with no documented consumer.
 const CUSTOMER_RESPONSE_COLUMNS =
-  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
+  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_separate_addresses, address_line1, address_line2, postal_code, city, country, org_number, vat_number, vat_number_validated, personal_number, default_payment_terms, notes, archived_at, created_at, updated_at'
 
 registerEndpoint({
   operation: 'customers.create',
@@ -347,6 +348,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           phone: body.phone ?? null,
           invoice_email_cc_addresses: body.invoice_email_cc_addresses ?? null,
           invoice_email_bcc_addresses: body.invoice_email_bcc_addresses ?? null,
+          invoice_email_separate_addresses: body.invoice_email_separate_addresses ?? [],
           address_line1: body.address_line1 ?? null,
           address_line2: body.address_line2 ?? null,
           postal_code: body.postal_code ?? null,
@@ -398,6 +400,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         phone: body.phone ?? null,
         invoice_email_cc_addresses: body.invoice_email_cc_addresses ?? null,
         invoice_email_bcc_addresses: body.invoice_email_bcc_addresses ?? null,
+        invoice_email_separate_addresses: body.invoice_email_separate_addresses ?? [],
         address_line1: body.address_line1 ?? null,
         address_line2: body.address_line2 ?? null,
         postal_code: body.postal_code ?? null,

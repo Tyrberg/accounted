@@ -38,8 +38,15 @@ import {
   exceedsInvoiceEmailRecipientLimit,
   findAdditionalInvoiceRecipientCollisions,
   invoiceEmailRecipientCount,
+  MAX_INVOICE_EMAIL_RECIPIENTS,
   resolveInvoiceEmailRecipients,
+  resolveSeparateInvoiceRecipients,
 } from '@/lib/invoices/email-recipients'
+import {
+  sendSeparateInvoiceEmails,
+  separateDeliveryFailureCount,
+  type SeparateInvoiceDeliveryOutcome,
+} from '@/lib/invoices/separate-invoice-emails'
 import {
   hasRequiredInvoicePaymentAccount,
   invoiceRequiresPaymentAccount,
@@ -214,6 +221,7 @@ export const POST = withRouteContext(
     const hasAdditionalRecipients =
       (bodyResult.data.additional_cc?.length ?? 0) > 0
       || (bodyResult.data.additional_bcc?.length ?? 0) > 0
+      || (bodyResult.data.separate_recipients?.length ?? 0) > 0
     // Fixed recipients are owner/admin-approved company routing and apply to
     // every writable sender. Only a new per-send disclosure needs this fresh
     // role check. See .compliance/authorization-policy.md.
@@ -267,6 +275,23 @@ export const POST = withRouteContext(
       return errorResponseFromCode('INVOICE_SEND_TOO_MANY_RECIPIENTS', opLog, {
         requestId,
         details: { recipient_count: invoiceEmailRecipientCount(recipients) },
+      })
+    }
+    const separate = resolveSeparateInvoiceRecipients({
+      customerSeparate: customer.invoice_email_separate_addresses,
+      requestSeparate: bodyResult.data.separate_recipients,
+      main: recipients,
+    })
+    if (separate.collisions.length > 0) {
+      return errorResponseFromCode('VALIDATION_ERROR', opLog, {
+        requestId,
+        details: { field: 'separate_recipients', collisions: separate.collisions },
+      })
+    }
+    if (separate.addresses.length > MAX_INVOICE_EMAIL_RECIPIENTS) {
+      return errorResponseFromCode('INVOICE_SEND_TOO_MANY_RECIPIENTS', opLog, {
+        requestId,
+        details: { separate_recipient_count: separate.addresses.length },
       })
     }
 
@@ -685,6 +710,54 @@ export const POST = withRouteContext(
       }
     }
 
+    // One email per separate recipient: same PDF (the archived copy above),
+    // subject and body, only that address in To. Gated on the flip like the
+    // bookkeeping so a request that lost the race does not mail them twice.
+    // A failure degrades to PARTIAL; the invoice stays sent and booked once.
+    let separateDeliveries: SeparateInvoiceDeliveryOutcome[] = []
+    if (statusFlipped && separate.addresses.length > 0) {
+      const separateResult = await sendSeparateInvoiceEmails({
+        supabase,
+        emailService,
+        companyId: companyId!,
+        userId: user.id,
+        invoiceId: id,
+        addresses: separate.addresses,
+        subject,
+        html,
+        text,
+        replyTo: company.email || undefined,
+        fromName: company.company_name,
+        from: await resolveInvoiceSender(supabase, companyId!, company.company_name),
+        filename,
+        pdfBuffer,
+        archivedDocument: { id: result.documentId, sha256_hash: result.documentSha256 },
+      })
+      separateDeliveries = separateResult.outcomes
+      const failed = separateDeliveryFailureCount(separateDeliveries)
+      if (failed > 0) {
+        opLog.warn('separate invoice deliveries failed', { failed, total: separateDeliveries.length })
+        partialFailures.push({
+          step: 'separate_delivery',
+          reason: `${failed} av ${separateDeliveries.length} separata mejl kunde inte skickas.`,
+        })
+      }
+      if (!separateResult.planRecorded) {
+        opLog.warn('separate invoice recipient plan could not be recorded')
+        partialFailures.push({
+          step: 'separate_plan',
+          reason: 'Listan över separata mottagare kunde inte sparas. Ett separat mejl som misslyckades innan det registrerades kan inte skickas om.',
+        })
+      }
+    } else if (separate.addresses.length > 0) {
+      // Lost race or flip error: the winning request (or the retry) owns the
+      // separate emails. Say so instead of dropping them silently.
+      partialFailures.push({
+        step: 'separate_delivery',
+        reason: 'De separata mejlen skickades inte eftersom fakturan inte kunde markeras som skickad.',
+      })
+    }
+
     // Gated like the steps above: on a lost race the winning request emits
     // it; on a flip error the row is still 'draft', so emitting would
     // contradict DB state and the retry emits it instead.
@@ -721,6 +794,12 @@ export const POST = withRouteContext(
           to: recipients.to.length,
           cc: recipients.cc.length,
         },
+        separate_deliveries: separateDeliveries.map(({ address, status, delivery_id, error_code }) => ({
+          address,
+          status,
+          delivery_id,
+          error_code,
+        })),
         ...(partialFailures.length > 0
           ? { partial: true, partial_failures: partialFailures }
           : {}),
