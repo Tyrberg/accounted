@@ -848,6 +848,29 @@
           "reason": "The shared invoice-month helper is gone."
         }
       ]
+    },
+    {
+      "id": "next-16-4-loose-route-matching",
+      "tier": 2,
+      "summary": "Next 16.4 with the previous (loose) App Router route matching, and the lockfile entries that upgrade needs.",
+      "why": "Next 16.4 turns on strict route matching, which fails the build because the settings modal interceptor has no catch-all canonical route behind the same URLs. deprecated.looseRouteMatching restores the matching the app ran on with 16.3. The flag is temporary: a canonical catch-all settings page that returns notFound() lets it be dropped. The lockfile differs from upstream for the same upgrade.",
+      "paths": [
+        "next.config.ts",
+        "package-lock.json"
+      ],
+      "tracked": true,
+      "branch": "main",
+      "upstream": {
+        "status": "not-applicable"
+      },
+      "checks": [
+        {
+          "kind": "local-contains",
+          "path": "next.config.ts",
+          "pattern": "looseRouteMatching: true",
+          "reason": "The loose route matching flag is gone, so a Next 16.4 build fails on the settings modal interceptor."
+        }
+      ]
     }
   ]
 }
