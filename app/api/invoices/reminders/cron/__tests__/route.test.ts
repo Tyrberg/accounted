@@ -2,8 +2,8 @@
  * Tests for the invoice reminder cron gate: automatic reminder sending has
  * been deliberately disabled since May 2026 (PR #583). The route and the
  * invoice settings UI both read REMINDERS_SENDING_ENABLED, so these tests
- * pin the contract: while the flag is off the route answers 503 and never
- * touches the reminder processor; when the flag is flipped on, the route
+ * pin the contract: while the flag is off the route answers 200 with
+ * { skipped: true, reason: 'disabled' } and never touches the reminder processor; when the flag is flipped on, the route
  * runs the original sending pipeline. Scheduling the route again (it has
  * had no vercel.json cron entry since PR #559) and the pre-flip idempotency
  * work are separate steps; see lib/invoices/reminders-enabled.ts.
@@ -53,12 +53,13 @@ describe('GET /api/invoices/reminders/cron with sending disabled', () => {
     vi.clearAllMocks()
   })
 
-  it('returns 503 and never invokes the reminder processor', async () => {
+  // TESTÄNDRING returns 503 and never invokes the reminder processor: a deliberate switch-off now answers 200 by requirement, so this test replaces it with the same scenario.
+  it('reports a successful skip and never invokes the reminder processor', async () => {
     const res = await GET(cronRequest())
     const body = await res.json()
 
-    expect(res.status).toBe(503)
-    expect(body).toEqual({ disabled: true })
+    expect(res.status).toBe(200)
+    expect(body).toEqual({ skipped: true, reason: 'disabled' })
     expect(h.processOverdueReminders).not.toHaveBeenCalled()
     expect(h.isConfigured).not.toHaveBeenCalled()
     expect(h.logInfo).toHaveBeenCalledWith(
@@ -70,7 +71,7 @@ describe('GET /api/invoices/reminders/cron with sending disabled', () => {
     expect(POST).toBe(GET)
 
     const res = await POST(cronRequest())
-    expect(res.status).toBe(503)
+    expect(res.status).toBe(200)
     expect(h.processOverdueReminders).not.toHaveBeenCalled()
   })
 })
@@ -131,13 +132,24 @@ describe('GET /api/invoices/reminders/cron with sending enabled (flag flipped)',
     })
   })
 
+  it('keeps an error status when the reminder run itself fails', async () => {
+    h.isConfigured.mockReturnValue(true)
+    h.processOverdueReminders.mockRejectedValue(new Error('database unavailable'))
+
+    const { GET: gatedGet } = await importRouteWithFlagOn()
+
+    // The real withCronContext (mocked here) turns a throw into an error
+    // response; the route must not swallow it into a successful skip.
+    await expect(gatedGet(cronRequest())).rejects.toThrow('database unavailable')
+  })
+
   it('still refuses to run when the email service is not configured', async () => {
     h.isConfigured.mockReturnValue(false)
 
     const { GET: gatedGet } = await importRouteWithFlagOn()
     const res = await gatedGet(cronRequest())
 
-    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(res.status).toBe(503)
     expect(h.processOverdueReminders).not.toHaveBeenCalled()
     expect(h.logError).toHaveBeenCalledWith(
       'email service not configured; skipping reminder run'
