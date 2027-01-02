@@ -11,8 +11,11 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
  * so a secret-bearing operator can trigger a run outside the schedule.
  *
  * Gated behind REMINDERS_SENDING_ENABLED (off since May 2026, PR #583):
- * while the flag is off this route answers 503 and nothing is sent, and
- * the invoice settings UI reads the same flag to disclose that state.
+ * while the flag is off nothing is sent and this route answers 200
+ * { skipped: true, reason: 'disabled' }, so a scheduler using `curl -f`
+ * does not report a deliberate switch-off as a failed job. Error statuses
+ * are reserved for real failures. The invoice settings UI reads the same
+ * flag to disclose that state.
  * On hosted the route is also unscheduled (no vercel.json cron entry
  * since PR #559), so the flag flip alone does not resume sending there;
  * see lib/invoices/reminders-enabled.ts for the full re-enable checklist.
@@ -20,7 +23,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 export const GET = withCronContext('cron.invoice_reminders', async (_request, ctx) => {
   if (!REMINDERS_SENDING_ENABLED) {
     ctx.log.info('invoice reminders feature is disabled; skipping run')
-    return NextResponse.json({ disabled: true }, { status: 503 })
+    return NextResponse.json({ skipped: true, reason: 'disabled' })
   }
 
   if (!getEmailService().isConfigured()) {

@@ -2,12 +2,13 @@
  * Master switch for automatic invoice reminder sending.
  *
  * Sending was deliberately gated off in May 2026 (PR #583): the reminder
- * cron route answers 503 and no reminder emails go out, while the schedule
+ * cron route skips the run (200, reason 'disabled') and no reminder emails
+ * go out, while the schedule
  * settings (send_invoice_reminders, reminder_days_level_1/2/3) remain
  * editable and are honored per company once sending is on.
  *
  * Both sides of that gate read this one constant: the cron route uses it as
- * its 503 gate, and the invoice settings form uses it to disclose to users
+ * its gate, and the invoice settings form uses it to disclose to users
  * that automatic sending is currently disabled. Flipping it opens the route
  * and removes the notice in the same change.
  *

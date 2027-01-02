@@ -252,7 +252,7 @@ describe('readVercelCrons', () => {
  */
 const INTENTIONALLY_UNSCHEDULED: Readonly<Record<string, string>> = {
   '/api/invoices/reminders/cron':
-    'Feature switched off: the route is a tombstone that logs and returns 503 { disabled: true }.',
+    'Feature switched off: the route is a tombstone that logs and returns 200 { skipped: true, reason: \'disabled\' }.',
   '/api/extensions/push-notifications/cron':
     'Pre-existing gap: the docstring says daily 09:00 UTC but no schedule exists anywhere. Needs a vercel.json entry, which is outside the crontab-parity change.',
   '/api/extensions/stripe/sync/cron':
